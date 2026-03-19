@@ -1,8 +1,11 @@
 // User Profile Service
 import { getSupabase } from '../config/supabase';
 import { logger } from '../utils/logger';
-import { mixpanelService } from '../config/mixpanel';
+import { posthogService } from '../config/posthog';
 import { Sentry } from '../config/sentry';
+import { imageKitService } from '../config/imagekit';
+import { userActivityService } from './userActivityService';
+import sharp from 'sharp';
 
 export interface UserProfile {
   id: string;
@@ -23,11 +26,11 @@ export interface UserPreferences {
   autoplay: boolean;
   subtitles: boolean;
   theme: 'light' | 'dark' | 'system';
+  ghostMode?: boolean;
   notifications: {
     email: boolean;
     push: boolean;
     newContent: boolean;
-    watchParty: boolean;
   };
 }
 
@@ -50,12 +53,13 @@ export interface UpdateProfileData {
 
 class UserProfileService {
   private getDb() {
-    // Use service role client for backend operations (bypasses RLS)
-    if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    // Use secret key client for backend operations (bypasses RLS)
+    if (process.env.SUPABASE_SECRET_KEY) {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { createClient } = require('@supabase/supabase-js');
       return createClient(
         process.env.SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        process.env.SUPABASE_SECRET_KEY!,
         {
           auth: {
             autoRefreshToken: false,
@@ -107,7 +111,7 @@ class UserProfileService {
       }
 
       // Track profile creation
-      await mixpanelService.track('user_profile_created', {}, userId);
+      posthogService.track('user_profile_created', {}, userId);
 
       logger.info('User profile created', { userId });
       return this.mapDbToProfile(created);
@@ -146,24 +150,39 @@ class UserProfileService {
    */
   async updateProfile(userId: string, data: UpdateProfileData): Promise<UserProfile> {
     try {
-      logger.info('Updating user profile', { userId, updateData: data });
-
-      // Get current profile
       const currentProfile = await this.getOrCreateProfile(userId);
-      
-      const updatePayload: any = {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const updatePayload: Record<string, any> = {
         updated_at: new Date().toISOString()
       };
 
-      if (data.displayName !== undefined) updatePayload.display_name = data.displayName;
-      if (data.avatar !== undefined) updatePayload.avatar = data.avatar;
-      if (data.bio !== undefined) updatePayload.bio = data.bio;
+      if (data.displayName && data.displayName !== currentProfile.displayName) {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { getRedisClient } = require('../config/redis');
+        const redis = getRedisClient();
+        const cooldownKey = `name_change_cooldown:${userId}`;
+        const isOnCooldown = await redis.get(cooldownKey);
+
+        if (isOnCooldown) {
+          throw new Error('RATE_LIMIT: You can only change your name once every 14 days.');
+        }
+        updatePayload.display_name = data.displayName;
+      } else if (data.displayName === currentProfile.displayName) {
+        // No-op if same
+      }
+
+      if (data.avatar) updatePayload.avatar = data.avatar;
+      if (data.bio) updatePayload.bio = data.bio;
 
       if (data.preferences) {
         updatePayload.preferences = {
           ...currentProfile.preferences,
           ...data.preferences
         };
+        // Clean up ghost mode if it exists in old preferences
+        if ('ghostMode' in updatePayload.preferences) {
+          delete updatePayload.preferences.ghostMode;
+        }
       }
 
       if (data.watchPreferences) {
@@ -184,8 +203,20 @@ class UserProfileService {
         throw new Error(`Failed to update user profile: ${error.message}`);
       }
 
+      // If name was changed successfully, set the 14-day cooldown
+      if (data.displayName && data.displayName !== currentProfile.displayName) {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { getRedisClient } = require('../config/redis');
+        const redis = getRedisClient();
+        const cooldownKey = `name_change_cooldown:${userId}`;
+        // 14 days in seconds: 14 * 24 * 60 * 60 = 1209600
+        await redis.set(cooldownKey, '1', 'EX', 1209600).catch((err: Error) => {
+          logger.error('Failed to set name change cooldown Redis key', { userId, err });
+        });
+      }
+
       // Track profile update
-      await mixpanelService.track('user_profile_updated', {
+      posthogService.track('user_profile_updated', {
         updatedFields: Object.keys(data)
       }, userId);
 
@@ -213,7 +244,7 @@ class UserProfileService {
       }
 
       // Track profile deletion
-      await mixpanelService.track('user_profile_deleted', {}, userId);
+      posthogService.track('user_profile_deleted', {}, userId);
 
       logger.info('User profile deleted', { userId });
       return true;
@@ -230,7 +261,7 @@ class UserProfileService {
   async updatePreferences(userId: string, preferences: Partial<UserPreferences>): Promise<UserProfile> {
     try {
       const currentProfile = await this.getOrCreateProfile(userId);
-      
+
       const updatedPreferences = {
         ...currentProfile.preferences,
         ...preferences
@@ -251,7 +282,7 @@ class UserProfileService {
       }
 
       // Track preferences update
-      await mixpanelService.track('user_preferences_updated', {
+      posthogService.track('user_preferences_updated', {
         updatedPreferences: Object.keys(preferences)
       }, userId);
 
@@ -270,7 +301,7 @@ class UserProfileService {
   async updateWatchPreferences(userId: string, watchPreferences: Partial<WatchPreferences>): Promise<UserProfile> {
     try {
       const currentProfile = await this.getOrCreateProfile(userId);
-      
+
       const updatedWatchPreferences = {
         ...currentProfile.watchPreferences,
         ...watchPreferences
@@ -291,7 +322,7 @@ class UserProfileService {
       }
 
       // Track watch preferences update
-      await mixpanelService.track('user_watch_preferences_updated', {
+      posthogService.track('user_watch_preferences_updated', {
         updatedPreferences: Object.keys(watchPreferences)
       }, userId);
 
@@ -319,6 +350,7 @@ class UserProfileService {
         throw new Error(`Failed to get user profiles: ${error.message}`);
       }
 
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       return data?.map((profile: any) => this.mapDbToProfile(profile)) || [];
     } catch (error) {
       logger.error('Error getting user profiles:', error);
@@ -330,10 +362,10 @@ class UserProfileService {
   /**
    * Get user profile statistics
    */
-  async getProfileStatistics(userId: string): Promise<any> {
+  async getProfileStatistics(userId: string): Promise<unknown> {
     try {
       const profile = await this.getOrCreateProfile(userId);
-      
+
       // Get watch history stats
       const { data: watchHistory, error: historyError } = await this.getDb()
         .from('watch_history')
@@ -354,9 +386,9 @@ class UserProfileService {
         throw sessionError;
       }
 
-      const totalWatchTime = sessions?.reduce((sum: number, session: any) => sum + (session.last_progress || 0), 0) || 0;
-      const uniqueContent = new Set(watchHistory?.map((entry: any) => entry.content_id) || []).size;
-      const favoriteContent = watchHistory?.filter((entry: any) => entry.favorite).length || 0;
+      const totalWatchTime = sessions?.reduce((sum: number, session: { last_progress?: number }) => sum + (session.last_progress || 0), 0) || 0;
+      const uniqueContent = new Set(watchHistory?.map((entry: { content_id?: string }) => entry.content_id) || []).size;
+      const favoriteContent = watchHistory?.filter((entry: { favorite?: boolean }) => entry.favorite).length || 0;
 
       return {
         profileCreated: profile.createdAt,
@@ -391,8 +423,7 @@ class UserProfileService {
         notifications: {
           email: true,
           push: true,
-          newContent: true,
-          watchParty: true
+          newContent: true
         }
       },
       watchPreferences: {
@@ -409,18 +440,84 @@ class UserProfileService {
   /**
    * Map database row to UserProfile interface
    */
-  private mapDbToProfile(dbProfile: any): UserProfile {
-    return {
+  /**
+   * Update user avatar
+   */
+  async updateAvatar(userId: string, imageFile: Buffer, fileName: string): Promise<string> {
+    try {
+      // 1. Get current profile to find old avatar
+      const currentProfile = await this.getOrCreateProfile(userId);
+      if (currentProfile && currentProfile.avatar) {
+        // Delete old avatar in background
+        imageKitService.deleteImageByUrl(currentProfile.avatar).catch(err => {
+          logger.warn('Failed to delete old avatar:', err);
+        });
+      }
+
+      // 2. Optimize image
+      const optimizedBuffer = await sharp(imageFile)
+        .resize(500, 500, { fit: 'cover' })
+        .webp({ quality: 80 })
+        .toBuffer();
+
+      const optimizedFileName = fileName.replace(/\.[^/.]+$/, "") + ".webp";
+
+      // 3. Upload to ImageKit
+      const imageUrl = await imageKitService.uploadImage(optimizedBuffer, optimizedFileName, '/user_avatars');
+
+      if (!imageUrl) {
+        throw new Error('Failed to upload image to ImageKit');
+      }
+
+      // 4. Update profile in database
+      const { error } = await this.getDb()
+        .from('user_profiles')
+        .update({
+          avatar: imageUrl,
+          updated_at: new Date().toISOString()
+        })
+        .eq('user_id', userId);
+
+      if (error) throw error;
+
+      // 5. Track event
+      posthogService.track('user_avatar_updated', { userId });
+
+      // 6. Log Activity
+      await userActivityService.logActivity(userId, '/settings', 'Updated Profile Picture', {
+        imageUrl: imageUrl
+      });
+
+      return imageUrl;
+    } catch (error) {
+      logger.error('Failed to update avatar:', error);
+      throw error;
+    }
+  }
+
+  private mapDbToProfile(dbProfile: {
+    id: string;
+    user_id: string;
+    display_name?: string;
+    avatar?: string;
+    bio?: string;
+    preferences?: UserPreferences;
+    watch_preferences?: WatchPreferences;
+    created_at: string;
+    updated_at: string;
+  }): UserProfile {
+    const profile: UserProfile = {
       id: dbProfile.id,
       userId: dbProfile.user_id,
-      displayName: dbProfile.display_name,
-      avatar: dbProfile.avatar,
-      bio: dbProfile.bio,
       preferences: dbProfile.preferences || this.getDefaultProfile().preferences!,
       watchPreferences: dbProfile.watch_preferences || this.getDefaultProfile().watchPreferences!,
       createdAt: new Date(dbProfile.created_at),
       updatedAt: new Date(dbProfile.updated_at)
     };
+    if (dbProfile.display_name !== undefined) profile.displayName = dbProfile.display_name;
+    if (dbProfile.avatar !== undefined) profile.avatar = dbProfile.avatar;
+    if (dbProfile.bio !== undefined) profile.bio = dbProfile.bio;
+    return profile;
   }
 }
 

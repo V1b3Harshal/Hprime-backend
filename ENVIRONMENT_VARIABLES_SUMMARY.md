@@ -44,10 +44,10 @@ IMAGEKIT_PRIVATE_KEY=your-imagekit-private-key
 IMAGEKIT_URL_ENDPOINT=your-imagekit-url-endpoint
 ```
 
-#### **Supabase Service Role Key**
+#### **Supabase Secret Key**
 
 ```env
-SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
+SUPABASE_SECRET_KEY=your-supabase-secret-key
 ```
 
 ### **⚙️ ADDITIONAL CONFIGURATION VARIABLES:**

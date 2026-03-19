@@ -1,32 +1,27 @@
+import { Ratelimit } from '@upstash/ratelimit';
+import { Redis } from '@upstash/redis';
 import { getRedisClient } from '../config/redis';
 import { logger } from '../utils/logger';
 
-interface UserRateLimitConfig {
-  maxRequests: number;      // Max requests per user per window
-  windowMs: number;         // Time window in milliseconds
-  blockDurationMs: number;  // How long to block after exceeding limit
-}
+export type Duration = '1 s' | '1 m' | '1 h' | '1 d';
 
 interface RateLimitResult {
-  allowed: boolean;
+  success: boolean;
+  limit: number;
   remaining: number;
-  resetTime: number;
-  blockedUntil?: number;
-  isBlocked: boolean;
+  reset: number;
 }
 
 class UserRateLimitService {
   private static instance: UserRateLimitService;
-  private config: UserRateLimitConfig;
-  private redisClient: any = null;
+  private redisClient: Redis | null = null;
+  // Cache limiters to avoid recreating them constantly
+  private limiters: Map<string, Ratelimit> = new Map();
+  // Ephemeral cache for free-tier protection (blocks invalid requests without hitting Redis)
+  private ephemeralCache: Map<string, number> = new Map();
 
-  constructor() {
-    // Free-tier friendly configuration
-    this.config = {
-      maxRequests: 50,       // 50 requests per user per minute
-      windowMs: 60000,       // 1 minute window
-      blockDurationMs: 300000 // 5 minutes block after exceeding
-    };
+  private constructor() {
+    this.redisClient = getRedisClient();
   }
 
   public static getInstance(): UserRateLimitService {
@@ -37,216 +32,104 @@ class UserRateLimitService {
   }
 
   /**
-   * Check if user request is allowed
+   * Generic rate limit check using Upstash
+   * @param identifier Unique identifier (User ID, IP, Email)
+   * @param limit Max requests
+   * @param window Time window (e.g., "1 m", "1 h")
+   * @param prefix Key prefix for Redis (e.g., "auth:login", "global")
    */
-  async checkUserLimit(userId: string, _endpoint?: string): Promise<RateLimitResult> {
+  async checkLimit(
+    identifier: string,
+    limit: number,
+    window: Duration,
+    prefix: string = 'global'
+  ): Promise<RateLimitResult> {
     try {
-      const client = await this.getRedisClient();
-      if (!client) {
-        // Fallback to allow if Redis not available
-        return { allowed: true, remaining: 50, resetTime: Date.now() + 60000, isBlocked: false };
-      }
+      // 1. Check Ephemeral Cache (Free Tier Shield)
+      // If user is recently blocked locally, reject immediately without touching Redis
+      const cacheKey = `${prefix}:${identifier}`;
+      const blockedUntil = this.ephemeralCache.get(cacheKey);
 
-      const now = Date.now();
-      const windowKey = this.getWindowKey(userId, now);
-      const blockKey = this.getBlockKey(userId);
-
-      // Check if user is currently blocked
-      const blockUntil = await client.get(blockKey);
-      if (blockUntil && now < parseInt(blockUntil)) {
+      if (blockedUntil && Date.now() < blockedUntil) {
         return {
-          allowed: false,
+          success: false,
+          limit,
           remaining: 0,
-          resetTime: parseInt(blockUntil),
-          blockedUntil: parseInt(blockUntil),
-          isBlocked: true
+          reset: blockedUntil
         };
       }
 
-      // Clean up expired blocks
-      if (blockUntil) {
-        await client.del(blockKey);
+      if (!this.redisClient) {
+        // Fallback if Redis is down - Fail OPEN (allow traffic) to not break app
+        // Or Fail CLOSED if security is critical. For now, allow with log.
+        logger.warn('Redis unavailable for rate limiting, allowing request');
+        return { success: true, limit, remaining: 1, reset: Date.now() };
       }
 
-      // Get current request count for this window
-      const currentCount = await this.getCurrentCount(client, windowKey);
+      // 2. Get or Create Limiter
+      const limiterKey = `${prefix}:${limit}:${window}`;
+      let ratelimit = this.limiters.get(limiterKey);
 
-      if (currentCount >= this.config.maxRequests) {
-        // User exceeded limit - block them
-        const blockedUntil = now + this.config.blockDurationMs;
-        await client.set(blockKey, blockedUntil.toString());
-        await client.expire(blockKey, Math.ceil(this.config.blockDurationMs / 1000));
-
-        logger.warn(`User ${userId} exceeded rate limit, blocked until ${new Date(blockedUntil).toISOString()}`);
-
-        return {
-          allowed: false,
-          remaining: 0,
-          resetTime: now + this.config.windowMs,
-          blockedUntil,
-          isBlocked: true
-        };
+      if (!ratelimit) {
+        ratelimit = new Ratelimit({
+          redis: this.redisClient,
+          limiter: Ratelimit.slidingWindow(limit, window),
+          analytics: true, // Enable analytics for Upstash dashboard
+          prefix: `@upstash/ratelimit:${prefix}`,
+        });
+        this.limiters.set(limiterKey, ratelimit);
       }
 
-      // Allow request and increment counter
-      await this.incrementCount(client, windowKey, now);
+      // 3. Check Limit
+      const { success, limit: l, remaining, reset } = await ratelimit.limit(identifier);
 
-      const remaining = Math.max(0, this.config.maxRequests - (currentCount + 1));
+      // 4. Update Ephemeral Cache on Failure
+      if (!success) {
+        // Cache the block locally for a short time (e.g., 10 seconds or until reset)
+        // This saves Redis tokens during a denial-of-service attack
+        const localBlockDuration = Math.min(reset - Date.now(), 15000); // Max 15s local block
+        if (localBlockDuration > 0) {
+          this.ephemeralCache.set(cacheKey, Date.now() + localBlockDuration);
+        }
+      }
 
-      return {
-        allowed: true,
-        remaining,
-        resetTime: now + this.config.windowMs,
-        isBlocked: false
-      };
+      return { success, limit: l, remaining, reset };
 
     } catch (error) {
-      logger.error('User rate limit check failed:', error);
-      // Allow request on error to avoid blocking legitimate users
-      return { allowed: true, remaining: 50, resetTime: Date.now() + 60000, isBlocked: false };
+      logger.error('Rate limit check failed:', error);
+      // Fallback: Allow request
+      return { success: true, limit, remaining: 1, reset: Date.now() };
     }
   }
 
   /**
-   * Get user rate limit statistics
+   * Get stats for health check
    */
-  async getUserStats(userId: string): Promise<{
-    currentWindow: { requests: number; resetTime: number };
+  async getGlobalStats() {
+    return {
+      activeLimiters: this.limiters.size,
+      ephemeralBlocks: this.ephemeralCache.size
+    };
+  }
+
+  // Alias for backward compatibility with app.ts (Global API Limit)
+  async checkUserLimit(userId: string, _endpoint?: string): Promise<{
+    allowed: boolean;
+    remaining: number;
+    resetTime: number;
     isBlocked: boolean;
-    blockedUntil?: number | undefined;
+    blockedUntil?: number | undefined
   }> {
-    try {
-      const client = await this.getRedisClient();
-      if (!client) {
-        return {
-          currentWindow: { requests: 0, resetTime: Date.now() + 60000 },
-          isBlocked: false
-        };
-      }
+    // Default global limit: 50 requests per 1 minute
+    const result = await this.checkLimit(userId, 50, '1 m', 'api_global');
 
-      const now = Date.now();
-      const windowKey = this.getWindowKey(userId, now);
-      const blockKey = this.getBlockKey(userId);
-
-      const [currentCount, blockUntil] = await Promise.all([
-        this.getCurrentCount(client, windowKey),
-        client.get(blockKey)
-      ]);
-
-      const isBlocked = blockUntil && now < parseInt(blockUntil);
-
-      return {
-        currentWindow: {
-          requests: currentCount,
-          resetTime: now + this.config.windowMs
-        },
-        isBlocked: !!isBlocked,
-        blockedUntil: blockUntil ? parseInt(blockUntil) : undefined
-      };
-
-    } catch (error) {
-      logger.error('Failed to get user rate limit stats:', error);
-      return {
-        currentWindow: { requests: 0, resetTime: Date.now() + 60000 },
-        isBlocked: false
-      };
-    }
-  }
-
-  /**
-   * Reset user rate limit (admin function)
-   */
-  async resetUserLimit(userId: string): Promise<boolean> {
-    try {
-      const client = await this.getRedisClient();
-      if (!client) return false;
-
-      const now = Date.now();
-      const windowKey = this.getWindowKey(userId, now);
-      const blockKey = this.getBlockKey(userId);
-
-      await Promise.all([
-        client.del(windowKey),
-        client.del(blockKey)
-      ]);
-
-      logger.info(`Reset rate limit for user: ${userId}`);
-      return true;
-
-    } catch (error) {
-      logger.error('Failed to reset user rate limit:', error);
-      return false;
-    }
-  }
-
-  /**
-   * Get overall rate limiting statistics
-   */
-  async getGlobalStats(): Promise<{
-    totalUsers: number;
-    blockedUsers: number;
-    activeWindows: number;
-  }> {
-    try {
-      const client = await this.getRedisClient();
-      if (!client) {
-        return { totalUsers: 0, blockedUsers: 0, activeWindows: 0 };
-      }
-
-      // Upstash Redis doesn't support keys() command, so we return basic stats
-      logger.info('Global rate limit stats not available with Upstash Redis (keys command not supported)');
-      return { totalUsers: 0, blockedUsers: 0, activeWindows: 0 };
-
-    } catch (error) {
-      logger.error('Failed to get global rate limit stats:', error);
-      return { totalUsers: 0, blockedUsers: 0, activeWindows: 0 };
-    }
-  }
-
-  private async getRedisClient(): Promise<any> {
-    if (!this.redisClient) {
-      try {
-        this.redisClient = await getRedisClient();
-      } catch (error) {
-        logger.warn('Redis not available for user rate limiting');
-        return null;
-      }
-    }
-    return this.redisClient;
-  }
-
-  private getWindowKey(userId: string, timestamp: number): string {
-    // Create sliding window key based on current minute
-    const windowStart = Math.floor(timestamp / this.config.windowMs) * this.config.windowMs;
-    return `ratelimit:user:${userId}:${windowStart}`;
-  }
-
-  private getBlockKey(userId: string): string {
-    return `ratelimit:block:${userId}`;
-  }
-
-  private async getCurrentCount(client: any, windowKey: string): Promise<number> {
-    try {
-      const count = await client.zCard(windowKey);
-      return count || 0;
-    } catch (error) {
-      logger.warn('Failed to get current count:', error);
-      return 0;
-    }
-  }
-
-  private async incrementCount(client: any, windowKey: string, timestamp: number): Promise<void> {
-    try {
-      // Add current timestamp to sorted set
-      await client.zAdd(windowKey, [{ score: timestamp, value: timestamp.toString() }]);
-
-      // Set expiry on the key (add some buffer)
-      const expirySeconds = Math.ceil((this.config.windowMs * 2) / 1000);
-      await client.expire(windowKey, expirySeconds);
-
-    } catch (error) {
-      logger.warn('Failed to increment count:', error);
-    }
+    return {
+      allowed: result.success,
+      remaining: result.remaining,
+      resetTime: result.reset,
+      isBlocked: !result.success,
+      blockedUntil: !result.success ? result.reset : undefined
+    };
   }
 }
 

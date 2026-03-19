@@ -79,7 +79,7 @@ export const logger = winston.createLogger({
 });
 
 // Export logger methods for convenience
-export const logError = (message: string, error?: any) => logger.error(message, { error });
-export const logInfo = (message: string, data?: any) => logger.info(message, data);
-export const logWarn = (message: string, data?: any) => logger.warn(message, data);
-export const logDebug = (message: string, data?: any) => logger.debug(message, data);
+export const logError = (message: string, error?: unknown) => logger.error(message, { error });
+export const logInfo = (message: string, data?: unknown) => logger.info(message, data);
+export const logWarn = (message: string, data?: unknown) => logger.warn(message, data);
+export const logDebug = (message: string, data?: unknown) => logger.debug(message, data);

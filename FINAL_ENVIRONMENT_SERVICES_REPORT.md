@@ -55,7 +55,7 @@ I have completed a comprehensive analysis of your movie streaming backend projec
 NODE_ENV, PORT, JWT_SECRET, INTERNAL_API_KEY, LOG_LEVEL
 
 # Database & Caching (5)
-SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY
+SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, SUPABASE_SECRET_KEY
 UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN
 
 # External APIs (5)
@@ -86,7 +86,7 @@ BETTER_UPTIME_API_KEY, BETTER_UPTIME_HEARTBEAT_URL
 
 - **Status**: ✅ **Connected & Active**
 - **Usage**: Primary database for all operations
-- **Environment**: `SUPABASE_URL`, `SUPABASE_ANON_KEY`
+- **Environment**: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`
 - **Health**: ✅ **Perfect**
 
 #### 2. **Redis Caching** 🟢

@@ -19,8 +19,8 @@ This document provides a complete analysis of all environment variables and thir
 ### Database & Caching
 
 - ✅ `SUPABASE_URL` - Database connection URL
-- ✅ `SUPABASE_ANON_KEY` - Database access key
-- ✅ `SUPABASE_SERVICE_ROLE_KEY` - Admin database access
+- ✅ `SUPABASE_PUBLISHABLE_KEY` - Database access key
+- ✅ `SUPABASE_SECRET_KEY` - Admin database access
 - ✅ `UPSTASH_REDIS_REST_URL` - Redis connection URL
 - ✅ `UPSTASH_REDIS_REST_TOKEN` - Redis authentication
 
@@ -126,7 +126,7 @@ ENABLE_RATE_LIMITING=true
 
 - **Status**: ✅ Active and Connected
 - **Usage**: Primary database for all data operations
-- **Environment Variables**: `SUPABASE_URL`, `SUPABASE_ANON_KEY`
+- **Environment Variables**: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`
 - **Health**: ✅ Working perfectly
 
 #### 2. **Redis Caching** 🟢
@@ -291,7 +291,7 @@ ENABLE_WEBSOCKET=true
 ```bash
 ✅ JWT_SECRET=FPCUbdcOEA2KgNBodlt90BzSFtRsWIY73N869YtdlnEt
 ✅ SUPABASE_URL=https://avjztlppbdvwtohcskmz.supabase.co
-✅ SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+✅ SUPABASE_PUBLISHABLE_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
 ✅ TMDB_API_KEY=b9a19e9c2768f2348d21366541f10447
 ✅ TRAKT_CLIENT_ID=969f1561ef28293fd421a3f2d77f4ff9445ea8436e66a8d3051db4e2fd729ed6
 ✅ INTERNAL_API_KEY=5ef0ad5c74b1c1a361c289ae1f71aa5ce3bf90b06b3effd9fb9cd13d636c9163

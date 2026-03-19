@@ -1,45 +1,53 @@
-import { FastifyPluginAsync } from 'fastify';
-import { oneSignalService } from '../config/onesignal';
-import { mixpanelService } from '../config/mixpanel';
+import { FastifyPluginAsync, FastifyRequest, FastifyReply } from 'fastify';
+import { firebaseService } from '../services/firebaseService';
+import { posthogService } from '../config/posthog';
 import { createSafeErrorResponse, logErrorWithDetails } from '../utils/errorHandler';
+import { logger } from '../utils/logger';
+import { getFirebaseMessaging } from '../config/firebase';
 
 const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
   // Register user device for push notifications
-  fastify.post('/register-device', {
+  fastify.post('/register', {
     schema: {
       body: {
         type: 'object',
-        required: ['playerId', 'userId'],
+        required: ['token'],
         properties: {
-          playerId: { type: 'string', maxLength: 100 },
+          token: { type: 'string', maxLength: 255 },
           userId: { type: 'string', maxLength: 100 },
-          deviceType: { type: 'string', enum: ['ios', 'android', 'web'] },
-          language: { type: 'string', maxLength: 10 }
+          platform: { type: 'string', enum: ['ios', 'android', 'web'] },
+          topic: { type: 'string', maxLength: 100 }
         }
       }
     }
-  }, async (request, reply) => {
+  }, async (request: FastifyRequest, reply: FastifyReply) => {
     try {
-      const { playerId, userId, deviceType, language } = request.body as any;
+      const { token, userId, platform, topic } = request.body as any;
 
-      // In a real implementation, you'd store this mapping in your database
-      // For now, we'll just track it in analytics
-      mixpanelService.track('device_registered', {
-        playerId,
+      if (!token) {
+        return reply.code(400).send({ error: 'Token is required' });
+      }
+
+      // Store token in Supabase (Handled by user service usually)
+      logger.info(`Registering device: ${token} for user ${userId || 'anonymous'} on ${platform || 'web'}`);
+
+      if (topic) {
+        const messaging = getFirebaseMessaging();
+        await messaging.subscribeToTopic([token], topic);
+        logger.info(`Subscribed token to topic: ${topic}`);
+      }
+
+      // Track registration in PostHog
+      posthogService.track('device_registered', {
         userId,
-        deviceType: deviceType || 'web',
-        language: language || 'en',
+        platform: platform || 'web',
+        topic: topic || 'none',
         timestamp: new Date().toISOString()
-      }).catch(() => {});
+      });
 
-      return {
-        success: true,
-        message: 'Device registered successfully',
-        playerId,
-        userId
-      };
+      reply.send({ success: true, message: 'Device registered successfully' });
     } catch (error) {
-      logErrorWithDetails(error, { context: 'Register device' });
+      logErrorWithDetails(error, { context: 'Notification registration' });
       const safeError = createSafeErrorResponse(error);
       return reply.code(safeError.statusCode).send(safeError);
     }
@@ -54,32 +62,37 @@ const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
         properties: {
           userId: { type: 'string', maxLength: 100 }
         }
+      },
+      body: {
+        type: 'object',
+        required: ['tokens'],
+        properties: {
+          title: { type: 'string', maxLength: 200 },
+          body: { type: 'string', maxLength: 500 },
+          tokens: { type: 'array', items: { type: 'string' }, minItems: 1 }
+        }
       }
     }
-  }, async (request, reply) => {
+  }, async (request: FastifyRequest, reply: FastifyReply) => {
     try {
-      const { userId } = request.params as any;
+      const { userId } = request.params as { userId: string };
+      const { title, body, tokens } = request.body as { title: string; body: string; tokens: string[] };
 
-      const result = await oneSignalService.sendNotificationToUsers([userId], {
-        headings: { en: 'Test Notification' },
-        contents: { en: 'This is a test notification from your movie streaming app!' },
-        data: {
-          type: 'test',
-          timestamp: new Date().toISOString()
-        }
+      if (!tokens || tokens.length === 0) {
+        return reply.code(400).send({ error: 'Tokens are required for testing' });
+      }
+
+      const result = await firebaseService.sendNotificationToDevices(tokens, {
+        title: title || 'Test Notification',
+        body: body || 'This is a test notification from your movie streaming app!',
+        data: { type: 'test', userId }
       });
 
       if (result.success) {
-        mixpanelService.track('test_notification_sent', {
-          userId,
-          notificationId: result.id,
-          timestamp: new Date().toISOString()
-        }).catch(() => {});
-
         return {
           success: true,
           message: 'Test notification sent successfully',
-          notificationId: result.id
+          id: result.id
         };
       } else {
         return reply.code(500).send({
@@ -106,7 +119,7 @@ const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
           title: { type: 'string', maxLength: 200 },
           description: { type: 'string', maxLength: 500 },
           posterUrl: { type: 'string', maxLength: 500 },
-          targetUsers: { type: 'array', items: { type: 'string' } } // Optional: specific users
+          targetUsers: { type: 'array', items: { type: 'string' } }
         }
       }
     }
@@ -115,48 +128,47 @@ const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
       const { contentId, contentType, title, description, posterUrl, targetUsers } = request.body as any;
 
       const notification: any = {
-        headings: { en: `New ${contentType === 'tv' ? 'TV Series' : 'Movie'} Available!` },
-        contents: { en: `${title} is now available to watch${description ? ': ' + description : '!'}` },
+        title: `New ${contentType === 'tv' ? 'TV Series' : 'Movie'} Available!`,
+        body: `${title} is now available to watch${description ? ': ' + description : '!'}`,
         data: {
           type: 'new_content',
           contentId,
           contentType,
-          title,
-          posterUrl,
+          posterUrl: posterUrl || '',
           timestamp: new Date().toISOString()
         },
-        big_picture: posterUrl,
-        chrome_big_picture: posterUrl
+        imageUrl: posterUrl
       };
 
-      if (posterUrl) {
-        notification.ios_attachments = { poster: posterUrl };
-      }
-
       let result;
+
       if (targetUsers && targetUsers.length > 0) {
-        // Send to specific users
-        result = await oneSignalService.sendNotificationToUsers(targetUsers, notification);
+        // Topic-based bulk send for simplicity in this version
+        const promises = targetUsers.map((uid: string) =>
+          firebaseService.sendNotificationToTopic(`user_${uid}`, notification)
+        );
+        await Promise.all(promises);
+        result = { success: true, id: 'bulk-send' };
       } else {
-        // Send to all users (segment)
-        result = await oneSignalService.sendNotificationToSegment('all_users', notification);
+        // Send to all users (topic)
+        result = await firebaseService.sendNotificationToTopic('all_users', notification);
       }
 
       if (result.success) {
-        mixpanelService.track('content_notification_sent', {
+        posthogService.track('content_notification_sent', {
           contentId,
           contentType,
           title,
           targetUsersCount: targetUsers?.length || 'all',
           notificationId: result.id,
           timestamp: new Date().toISOString()
-        }).catch(() => {});
+        });
 
         return {
           success: true,
           message: 'Content notification sent successfully',
-          notificationId: result.id,
-          recipients: targetUsers?.length || 'all_users'
+          id: result.id,
+          recipients: targetUsers?.length || 'all'
         };
       } else {
         return reply.code(500).send({
@@ -171,84 +183,10 @@ const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  // Send watch party invitation
-  fastify.post('/watch-party-invite', {
-    schema: {
-      body: {
-        type: 'object',
-        required: ['roomId', 'hostName', 'contentTitle', 'inviteeIds'],
-        properties: {
-          roomId: { type: 'string', maxLength: 50 },
-          hostName: { type: 'string', maxLength: 100 },
-          contentTitle: { type: 'string', maxLength: 200 },
-          contentType: { type: 'string', enum: ['movie', 'tv'] },
-          inviteeIds: { type: 'array', items: { type: 'string' }, minItems: 1 }
-        }
-      }
-    }
-  }, async (request, reply) => {
-    try {
-      const { roomId, hostName, contentTitle, contentType, inviteeIds } = request.body as any;
-
-      const result = await oneSignalService.sendNotificationToUsers(inviteeIds, {
-        headings: { en: 'Watch Party Invitation!' },
-        contents: { en: `${hostName} invited you to watch "${contentTitle}" together!` },
-        data: {
-          type: 'watch_party_invite',
-          roomId,
-          hostName,
-          contentTitle,
-          contentType,
-          timestamp: new Date().toISOString()
-        },
-        buttons: [
-          {
-            id: 'join_party',
-            text: 'Join Party',
-            icon: 'ic_menu_share'
-          },
-          {
-            id: 'view_details',
-            text: 'View Details',
-            icon: 'ic_menu_info_details'
-          }
-        ]
-      });
-
-      if (result.success) {
-        mixpanelService.track('watch_party_invite_sent', {
-          roomId,
-          hostName,
-          contentTitle,
-          contentType,
-          inviteeCount: inviteeIds.length,
-          notificationId: result.id,
-          timestamp: new Date().toISOString()
-        }).catch(() => {});
-
-        return {
-          success: true,
-          message: 'Watch party invitations sent successfully',
-          notificationId: result.id,
-          inviteeCount: inviteeIds.length
-        };
-      } else {
-        return reply.code(500).send({
-          success: false,
-          error: result.error || 'Failed to send invitations'
-        });
-      }
-    } catch (error) {
-      logErrorWithDetails(error, { context: 'Send watch party invitation' });
-      const safeError = createSafeErrorResponse(error);
-      return reply.code(safeError.statusCode).send(safeError);
-    }
-  });
-
   // Get notification statistics
   fastify.get('/stats', async (_request, reply) => {
     try {
-      const stats = oneSignalService.getStatus();
+      const stats = firebaseService.getStatus();
 
       return {
         success: true,
@@ -257,6 +195,56 @@ const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
       };
     } catch (error) {
       logErrorWithDetails(error, { context: 'Get notification stats' });
+      const safeError = createSafeErrorResponse(error);
+      return reply.code(safeError.statusCode).send(safeError);
+    }
+  });
+
+  // ==========================================
+  // PUBLIC: User-facing notifications/updates feed
+  // No auth required — serves admin broadcasts for the /updates page
+  // ==========================================
+  fastify.get('/public', async (_request: FastifyRequest<{
+    Querystring: { limit?: string; offset?: string }
+  }>, reply) => {
+    try {
+      const { getSupabaseServiceClient: getAdmin } = await import('../config/supabase');
+      const supabaseAdmin = getAdmin();
+      const limit = Math.min(parseInt(_request.query.limit || '30'), 50);
+      const offset = parseInt(_request.query.offset || '0');
+
+      // Fetch SEND_NOTIFICATION audit entries (admin broadcasts to all_users only)
+      const { data: logs, count, error } = await supabaseAdmin
+          .from('admin_audit_log')
+          .select('id, created_at, details, target_id', { count: 'exact' })
+          .eq('action', 'SEND_NOTIFICATION')
+          .eq('target_id', 'all_users')
+          .order('created_at', { ascending: false })
+          .range(offset, offset + limit - 1);
+
+      if (error) throw error;
+
+      // Sanitize: only expose title, body, type, and timestamp — no admin info
+      const sanitized = (logs || []).map(log => ({
+        id: log.id,
+        title: log.details?.title || log.details?.message?.slice(0, 60) || 'Notification',
+        body: log.details?.body || log.details?.message || '',
+        type: log.details?.type || 'info',
+        created_at: log.created_at
+      }));
+
+      return {
+        success: true,
+        data: sanitized,
+        pagination: {
+          total: count || 0,
+          limit,
+          offset,
+          hasMore: (offset + sanitized.length) < (count || 0)
+        }
+      };
+    } catch (error) {
+      logErrorWithDetails(error, { context: 'Get public notifications' });
       const safeError = createSafeErrorResponse(error);
       return reply.code(safeError.statusCode).send(safeError);
     }

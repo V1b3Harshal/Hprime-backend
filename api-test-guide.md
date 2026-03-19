@@ -131,7 +131,7 @@ Make sure these are in your `.env` file:
 ```env
 # Supabase
 SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_ANON_KEY=your_supabase_anon_key
+SUPABASE_PUBLISHABLE_KEY=your_supabase_publishable_key
 
 # Internal API
 INTERNAL_API_KEY=your_internal_api_key_here

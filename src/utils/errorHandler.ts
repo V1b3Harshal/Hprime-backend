@@ -14,20 +14,20 @@ export const sanitizeError = (error: unknown): string => {
       .replace(/supabase:\/\/[^:]+:[^@]+@/g, 'supabase://[REDACTED]:[REDACTED]@')
       .substring(0, 500); // Limit error message length
   }
-  
+
   if (error instanceof Error) {
     return sanitizeError(error.message);
   }
-  
+
   return 'An unexpected error occurred';
 };
 
 export const createSafeErrorResponse = (error: unknown, statusCode: number = 500) => {
   const sanitizedError = sanitizeError(error);
-  
+
   // Don't expose stack traces in production
   const isProduction = process.env.NODE_ENV === 'production';
-  
+
   return {
     statusCode,
     error: isProduction ? 'Internal Server Error' : sanitizedError,
@@ -40,16 +40,16 @@ export const isOperationalError = (error: unknown): boolean => {
   // Operational errors are expected errors (e.g., validation errors, not found)
   // Non-operational errors are programming errors or system failures
   if (typeof error === 'string') {
-    return error.includes('validation') || 
-           error.includes('not found') || 
-           error.includes('unauthorized') ||
-           error.includes('forbidden');
+    return error.includes('validation') ||
+      error.includes('not found') ||
+      error.includes('unauthorized') ||
+      error.includes('forbidden');
   }
-  
+
   if (error instanceof Error) {
     return isOperationalError(error.message);
   }
-  
+
   return false;
 };
 
@@ -61,6 +61,26 @@ export const logErrorWithDetails = (error: unknown, context?: Record<string, unk
     timestamp: new Date().toISOString(),
     environment: process.env.NODE_ENV,
   };
-  
+
   logger.error('Error Details:', errorDetails);
+
+  // Log to Activity Service for Admin Dashboard
+  try {
+    // Use dynamic import to avoid circular dependencies if any
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { userActivityService } = require('../services/userActivityService');
+    const typedContext = context as { user?: { id?: string }, userId?: string, url?: string, method?: string } | undefined;
+    const userId = typedContext?.user?.id || typedContext?.userId || 'system';
+    const path = typedContext?.url || 'internal';
+    const method = typedContext?.method || '';
+
+    userActivityService.logActivity(userId, path, 'ERROR', {
+      method,
+      error: error instanceof Error ? error.message : String(error),
+      context,
+      stack: error instanceof Error ? error.stack : undefined
+    }).catch((e: unknown) => console.error('Failed to log error to activity service:', e));
+  } catch (e) {
+    // Ignore logging errors
+  }
 };

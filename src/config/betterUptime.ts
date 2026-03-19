@@ -24,7 +24,7 @@ class BetterUptimeService {
   private config: BetterUptimeConfig | null = null;
   private isInitialized = false;
 
-  private constructor() {}
+  private constructor() { }
 
   public static getInstance(): BetterUptimeService {
     if (!BetterUptimeService.instance) {
@@ -53,7 +53,7 @@ class BetterUptimeService {
 
       this.isInitialized = true;
       logger.info('BetterUptime initialized successfully');
-      
+
       // Test connection
       this.testConnection().catch(error => {
         logger.warn('BetterUptime connection test failed, continuing with mock mode:', error);
@@ -110,7 +110,7 @@ class BetterUptimeService {
   /**
    * Create a heartbeat check
    */
-  async createHeartbeat(name: string, url: string): Promise<any> {
+  async createHeartbeat(name: string, url: string): Promise<unknown> {
     if (!this.isInitialized || !this.config) {
       logger.warn('BetterUptime not initialized');
       return null;
@@ -171,7 +171,7 @@ class BetterUptimeService {
   /**
    * Get monitor status
    */
-  async getMonitorStatus(monitorId: string): Promise<any> {
+  async getMonitorStatus(monitorId: string): Promise<unknown> {
     if (!this.isInitialized || !this.config) {
       return null;
     }
@@ -197,7 +197,7 @@ class BetterUptimeService {
   /**
    * Get all monitors
    */
-  async getMonitors(): Promise<any> {
+  async getMonitors(): Promise<unknown> {
     if (!this.isInitialized || !this.config) {
       return null;
     }
@@ -223,7 +223,7 @@ class BetterUptimeService {
   /**
    * Get service status
    */
-  getStatus(): any {
+  getStatus(): Record<string, unknown> {
     return {
       initialized: this.isInitialized,
       configured: !!this.config?.apiKey,

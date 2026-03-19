@@ -4,15 +4,15 @@ export interface AppConfig {
   port: number;
   host: string;
   cors: {
-    origin: string | string[];
+    origin: string | string[] | boolean;
     credentials: boolean;
     methods: string[];
     allowedHeaders: string[];
   };
   security: {
     helmet: {
-      contentSecurityPolicy: any;
-      hsts: any;
+      contentSecurityPolicy: unknown;
+      hsts: unknown;
     };
     additionalHeaders: Record<string, string>;
   };
@@ -31,11 +31,17 @@ export interface AppConfig {
 export const getAppConfig = (): AppConfig => {
   const port = parseInt(env.PORT || '3000');
   const host = '0.0.0.0';
-  
+
   // CORS configuration
-  const corsOrigin = env.NODE_ENV === 'production'
-    ? (env.CORS_ORIGIN?.split(',').filter(Boolean) || [env.RAILWAY_PUBLIC_DOMAIN || 'localhost:3000'])
-    : env.FRONTEND_URL || 'http://localhost:3000';
+  // Explicitly allow frontend and backend origins for better browser compatibility (e.g. Brave)
+  const corsOrigin = [
+    'http://localhost:3000',
+    'http://localhost:3001',
+    'http://localhost:3002',
+    'http://127.0.0.1:3000',
+    'http://127.0.0.1:3001',
+    'http://127.0.0.1:3002'
+  ];
 
   return {
     port,
@@ -44,7 +50,7 @@ export const getAppConfig = (): AppConfig => {
       origin: corsOrigin,
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'x-internal-key', 'x-csrf-token'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'x-internal-key', 'x-csrf-token', 'x-fingerprint'],
     },
     security: {
       helmet: {

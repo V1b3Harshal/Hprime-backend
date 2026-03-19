@@ -1,7 +1,7 @@
 // User Session Management Service
 import { getDb } from '../config/database';
 import { logger } from '../utils/logger';
-import { mixpanelService } from '../config/mixpanel';
+import { posthogService } from '../config/posthog';
 import { Sentry } from '../config/sentry';
 
 export interface UserSession {
@@ -14,7 +14,6 @@ export interface UserSession {
   endTime?: Date;
   totalDuration?: number; // in seconds
   completionPercentage: number; // 0-100
-  watchTogetherRoomId?: string;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -24,7 +23,6 @@ export interface CreateSessionData {
   userId: string;
   contentId: string;
   contentType: 'movie' | 'tv';
-  watchTogetherRoomId?: string;
   initialProgress?: number;
 }
 
@@ -44,10 +42,10 @@ class UserSessionService {
    */
   async createSession(data: CreateSessionData): Promise<UserSession> {
     try {
-      logger.info('Creating user session', { 
-        userId: data.userId, 
-        contentId: data.contentId, 
-        contentType: data.contentType 
+      logger.info('Creating user session', {
+        userId: data.userId,
+        contentId: data.contentId,
+        contentType: data.contentType
       });
 
       const { data: session, error } = await this.getDb()
@@ -59,18 +57,26 @@ class UserSessionService {
           start_time: new Date().toISOString(),
           last_progress: data.initialProgress || 0,
           completion_percentage: 0,
-          watch_together_room_id: data.watchTogetherRoomId,
           is_active: true
         })
         .select()
         .single();
 
       if (error) {
+        // Handle race condition: check if it's a unique constraint violation
+        if (error.code === '23505') {
+          logger.warn('Race condition detected during session creation, fetching existing session', {
+            userId: data.userId,
+            contentId: data.contentId
+          });
+          const existing = await this.getActiveSession(data.userId, data.contentId);
+          if (existing) return existing;
+        }
         throw new Error(`Failed to create session: ${error.message}`);
       }
 
       // Track session creation
-      await mixpanelService.track('session_created', {
+      posthogService.track('session_created', {
         contentId: data.contentId,
         contentType: data.contentType,
         sessionId: session.id
@@ -90,8 +96,8 @@ class UserSessionService {
    */
   async updateProgress(data: UpdateProgressData): Promise<UserSession> {
     try {
-      const completionPercentage = data.totalDuration 
-        ? (data.currentTime / data.totalDuration) * 100 
+      const completionPercentage = data.totalDuration
+        ? (data.currentTime / data.totalDuration) * 100
         : 0;
 
       const { data: session, error } = await this.getDb()
@@ -112,15 +118,15 @@ class UserSessionService {
       }
 
       // Track progress update
-      await mixpanelService.track('session_progress_updated', {
+      posthogService.track('session_progress_updated', {
         sessionId: data.sessionId,
         currentTime: data.currentTime,
         totalDuration: data.totalDuration,
         completionPercentage: Math.min(completionPercentage, 100)
       });
 
-      logger.info('Session progress updated', { 
-        sessionId: data.sessionId, 
+      logger.info('Session progress updated', {
+        sessionId: data.sessionId,
         currentTime: data.currentTime,
         completionPercentage: Math.min(completionPercentage, 100)
       });
@@ -161,16 +167,9 @@ class UserSessionService {
       }
 
       // Track session end
-      await mixpanelService.track('session_ended', {
+      posthogService.track('session_ended', {
         sessionId,
         finalProgress,
-        totalDuration,
-        completionPercentage: Math.min(completionPercentage, 100)
-      });
-
-      logger.info('Session ended', { 
-        sessionId, 
-        finalProgress, 
         totalDuration,
         completionPercentage: Math.min(completionPercentage, 100)
       });
@@ -209,15 +208,18 @@ class UserSessionService {
   }
 
   /**
-   * Get all active sessions for a user
+   * Get all active sessions for a user (only truly active within last 15 mins)
    */
   async getUserActiveSessions(userId: string): Promise<UserSession[]> {
     try {
+      const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+
       const { data: sessions, error } = await this.getDb()
         .from('user_sessions')
         .select('*')
         .eq('user_id', userId)
         .eq('is_active', true)
+        .gt('updated_at', fifteenMinutesAgo) // Only fetch recently updated sessions
         .order('updated_at', { ascending: false });
 
       if (error) {
@@ -256,17 +258,18 @@ class UserSessionService {
   }
 
   /**
-   * Clean up stale sessions (older than 24 hours)
+   * Clean up stale sessions (older than 2 hours)
    */
   async cleanupStaleSessions(): Promise<number> {
     try {
-      const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      // Stricter cleanup: 2 hours instead of 24
+      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
 
       // Get count of sessions to be cleaned before updating
       const { data: sessionsToClean, error: countError } = await this.getDb()
         .from('user_sessions')
         .select('id', { count: 'exact' })
-        .lt('updated_at', twentyFourHoursAgo)
+        .lt('updated_at', twoHoursAgo)
         .eq('is_active', true);
 
       if (countError) {
@@ -279,7 +282,7 @@ class UserSessionService {
       const { error } = await this.getDb()
         .from('user_sessions')
         .update({ is_active: false })
-        .lt('updated_at', twentyFourHoursAgo)
+        .lt('updated_at', twoHoursAgo)
         .eq('is_active', true);
 
       if (error) {
@@ -287,7 +290,7 @@ class UserSessionService {
       }
 
       if (cleanedCount > 0) {
-        await mixpanelService.track('stale_sessions_cleaned', { count: cleanedCount });
+        posthogService.track('stale_sessions_cleaned', { count: cleanedCount });
         logger.info('Cleaned up stale sessions', { count: cleanedCount });
       }
 
@@ -352,7 +355,6 @@ class UserSessionService {
       endTime: dbSession.end_time ? new Date(dbSession.end_time) : undefined!,
       totalDuration: dbSession.total_duration,
       completionPercentage: dbSession.completion_percentage || 0,
-      watchTogetherRoomId: dbSession.watch_together_room_id,
       isActive: dbSession.is_active,
       createdAt: new Date(dbSession.created_at),
       updatedAt: new Date(dbSession.updated_at)

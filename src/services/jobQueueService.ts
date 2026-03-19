@@ -1,14 +1,15 @@
 // Background Job Processing Service using Upstash Redis REST API
 import { logger } from '../utils/logger';
 import { getRedisClient } from '../config/redis';
+import { Redis } from '@upstash/redis';
 
 interface JobData {
-  [key: string]: any;
+  [key: string]: unknown;
 }
 
 interface JobResult {
   success: boolean;
-  data?: any;
+  data?: unknown;
   error?: string;
 }
 
@@ -27,7 +28,7 @@ interface QueuedJob {
 }
 
 class JobQueueService {
-  private redisClient: any;
+  private redisClient: Redis | null = null;
   private processingInterval: NodeJS.Timeout | null = null;
   private jobProcessors: Map<string, (job: QueuedJob) => Promise<JobResult>> = new Map();
 
@@ -94,28 +95,34 @@ class JobQueueService {
   /**
    * Add a job to the queue
    */
-  async addJob(queueName: string, jobName: string, data: JobData, options: any = {}): Promise<string> {
+  async addJob(queueName: string, jobName: string, data: JobData, options: unknown = {}): Promise<string> {
+    if (!this.redisClient) {
+      logger.warn('Redis client not initialized, cannot add job');
+      return '';
+    }
+
     const jobId = `job:${queueName}:${Date.now()}:${Math.random().toString(36).substr(2, 9)}`;
 
     const job: QueuedJob = {
       id: jobId,
       name: jobName,
       data,
-      priority: options.priority || 0,
+      priority: (options as { priority?: number, attempts?: number }).priority || 0,
       createdAt: Date.now(),
       attempts: 0,
-      maxAttempts: options.attempts || 3,
+      maxAttempts: (options as { priority?: number, attempts?: number }).attempts || 3,
       status: 'pending',
     };
 
     try {
       // Store job in Redis
       const jobKey = `queue:${queueName}:jobs`;
-      await this.redisClient.hset(jobKey, jobId, JSON.stringify(job));
+      await this.redisClient.hset(jobKey, { [jobId]: JSON.stringify(job) });
 
       // Add to pending queue
       const pendingKey = `queue:${queueName}:pending`;
-      await this.redisClient.zadd(pendingKey, [{ score: job.priority, value: jobId }]);
+      // Upstash zadd: { score, member }
+      await this.redisClient.zadd(pendingKey, { score: job.priority, member: jobId });
 
       logger.info(`Added job ${jobId} (${jobName}) to queue ${queueName}`);
       return jobId;
@@ -128,7 +135,7 @@ class JobQueueService {
   /**
    * Schedule a recurring job
    */
-  async scheduleJob(queueName: string, jobName: string, data: JobData, cronExpression: string, options: any = {}): Promise<void> {
+  async scheduleJob(queueName: string, jobName: string, data: JobData, cronExpression: string, options: unknown = {}): Promise<void> {
     // For simplicity, we'll just add the job - in a real implementation you'd parse cron
     await this.addJob(queueName, jobName, { ...data, cronExpression }, options);
     logger.info(`Scheduled recurring job ${jobName} in queue ${queueName} with cron: ${cronExpression}`);
@@ -138,6 +145,8 @@ class JobQueueService {
    * Process pending jobs
    */
   private async processPendingJobs(): Promise<void> {
+    if (!this.redisClient) return;
+
     // Process each queue type
     const queues = ['default', 'notifications', 'cleanup', 'analytics'];
 
@@ -154,34 +163,39 @@ class JobQueueService {
    * Process jobs in a specific queue
    */
   private async processQueue(queueName: string): Promise<void> {
+    if (!this.redisClient) return;
+
     const pendingKey = `queue:${queueName}:pending`;
     const processingKey = `queue:${queueName}:processing`;
 
     try {
       // Get next job (highest priority first) - zrange returns array directly
-      const pendingJobs = await this.redisClient.zrange(pendingKey, 0, 0, { REV: true });
-      if (!pendingJobs?.result?.length) return;
+      // Upstash zrange: zrange(key, start, stop, { rev: true })
+      const pendingJobs = await this.redisClient.zrange(pendingKey, 0, 0, { rev: true });
 
-      const jobId = pendingJobs.result[0];
+      if (!pendingJobs || pendingJobs.length === 0) return;
+
+      const jobId = pendingJobs[0] as string;
 
       // Move job to processing
       await this.redisClient.zrem(pendingKey, jobId);
-      await this.redisClient.zadd(processingKey, [{ score: Date.now(), value: jobId }]);
+      await this.redisClient.zadd(processingKey, { score: Date.now(), member: jobId });
 
       // Get job data
       const jobKey = `queue:${queueName}:jobs`;
-      const jobData = await this.redisClient.hget(jobKey, jobId);
-      if (!jobData?.result) {
+      const jobData = await this.redisClient.hget(jobKey, jobId) as string | null;
+
+      if (!jobData) {
         await this.redisClient.zrem(processingKey, jobId);
         return;
       }
 
-      const job: QueuedJob = JSON.parse(jobData.result);
+      const job: QueuedJob = JSON.parse(jobData);
       job.status = 'processing';
       job.attempts++;
 
       // Update job status
-      await this.redisClient.hset(jobKey, jobId, JSON.stringify(job));
+      await this.redisClient.hset(jobKey, { [jobId]: JSON.stringify(job) });
 
       // Process the job
       try {
@@ -195,7 +209,7 @@ class JobQueueService {
         // Mark as completed
         job.status = 'completed';
         job.result = result;
-        await this.redisClient.hset(jobKey, jobId, JSON.stringify(job));
+        await this.redisClient.hset(jobKey, { [jobId]: JSON.stringify(job) });
 
         // Remove from processing
         await this.redisClient.zrem(processingKey, jobId);
@@ -210,11 +224,11 @@ class JobQueueService {
         if (job.attempts < job.maxAttempts) {
           // Retry the job
           job.status = 'pending';
-          await this.redisClient.zadd(pendingKey, [{ score: job.priority, value: jobId }]);
+          await this.redisClient.zadd(pendingKey, { score: job.priority, member: jobId });
           logger.info(`Retrying job ${jobId} (attempt ${job.attempts}/${job.maxAttempts})`);
         } else {
           // Mark as permanently failed
-          await this.redisClient.hset(jobKey, jobId, JSON.stringify(job));
+          await this.redisClient.hset(jobKey, { [jobId]: JSON.stringify(job) });
         }
 
         // Remove from processing
@@ -228,7 +242,9 @@ class JobQueueService {
   /**
    * Get queue statistics
    */
-  async getQueueStats(queueName: string): Promise<any> {
+  async getQueueStats(queueName: string): Promise<unknown> {
+    if (!this.redisClient) return { queueName, pending: 0, processing: 0, total: 0 };
+
     try {
       const pendingKey = `queue:${queueName}:pending`;
       const processingKey = `queue:${queueName}:processing`;
@@ -240,9 +256,9 @@ class JobQueueService {
 
       return {
         queueName,
-        pending: pendingCount?.result || 0,
-        processing: processingCount?.result || 0,
-        total: (pendingCount?.result || 0) + (processingCount?.result || 0),
+        pending: pendingCount || 0,
+        processing: processingCount || 0,
+        total: (pendingCount || 0) + (processingCount || 0),
       };
     } catch (error) {
       logger.error(`Failed to get stats for queue ${queueName}:`, error);
@@ -253,13 +269,13 @@ class JobQueueService {
   /**
    * Get all queue statistics
    */
-  async getAllQueueStats(): Promise<any[]> {
+  async getAllQueueStats(): Promise<Record<string, unknown>[]> {
     const queues = ['default', 'notifications', 'cleanup', 'analytics'];
     const stats = [];
 
     for (const queueName of queues) {
       const queueStats = await this.getQueueStats(queueName);
-      stats.push(queueStats);
+      stats.push(queueStats as Record<string, unknown>);
     }
 
     return stats;

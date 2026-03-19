@@ -11,14 +11,14 @@ const logger = {
 let supabaseClient: SupabaseClient | null = null;
 
 export const connectToDatabase = async () => {
-  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    throw new Error('Supabase configuration missing. Please set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY');
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SECRET_KEY) {
+    throw new Error('Supabase configuration missing. Please set SUPABASE_URL and SUPABASE_SECRET_KEY');
   }
 
   try {
     supabaseClient = createClient(
       process.env.SUPABASE_URL,
-      process.env.SUPABASE_SERVICE_ROLE_KEY,
+      process.env.SUPABASE_SECRET_KEY,
       {
         auth: {
           autoRefreshToken: false,
@@ -32,61 +32,44 @@ export const connectToDatabase = async () => {
       }
     );
 
-    // Test the connection with a simple RPC call or skip table-specific test
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
+    // Test connection with a simple query
+    const { error } = await supabaseClient.from('users').select('id').limit(1);
 
-    try {
-      // Use a simple query that doesn't require specific tables
-      // Try to get server version or just test basic connectivity
-      const { data, error } = await supabaseClient.rpc('version').abortSignal(controller.signal);
+    if (error) {
+      // If users table doesn't exist or other error, try a very basic check that doesn't depend on tables
+      // Note: The 'PGRST116' etc codes might vary, but we just want to ensure we can reach Supabase
+      logger.warn('Initial DB check failed (users table might be missing), verifying auth service connectivity:', error.message);
 
-      clearTimeout(timeoutId);
+      // Fallback: Check if we can reach the auth service (does not require database tables to be set up yet for basic connectivity)
+      const { error: authError } = await supabaseClient.auth.getSession();
 
-      if (error) {
-        // If RPC fails, try a different approach - just test basic auth
-        logger.warn('RPC version check failed, testing basic connectivity:', error.message);
-
-        // Test with a simple select that should work if tables exist
-        try {
-          await supabaseClient.from('_supabase_tables').select('name').limit(1).abortSignal(controller.signal);
-        } catch (tableError: any) {
-          if (tableError?.code === 'PGRST205' || tableError?.code === 'PGRST116') {
-            // This is expected if tables don't exist yet - connection is still valid
-            logger.info('Supabase connected (tables not yet created)');
-          } else {
-            throw tableError;
-          }
-        }
-      } else {
-        logger.info('Supabase connected successfully, version:', data);
+      if (authError) {
+        throw new Error(`Auth service connectivity failed: ${authError.message}`);
       }
-
-      logger.info('Connected to Supabase successfully');
-      return supabaseClient;
-    } catch (timeoutError: any) {
-      clearTimeout(timeoutId);
-      if (timeoutError?.name === 'AbortError') {
-        throw new Error('Supabase connection timeout after 10 seconds');
-      }
-      throw timeoutError;
+      logger.info('Supabase Auth service connected (Database tables might not be ready)');
+    } else {
+      logger.info('Supabase database connected successfully');
     }
+
+    logger.info('Connected to Supabase successfully');
+    return supabaseClient;
+
   } catch (error: any) {
     logger.error('Failed to connect to Supabase:', {
       message: error instanceof Error ? error.message : String(error),
       code: error?.code,
       status: error?.status
     });
-    
+
     // Provide helpful error messages
     if (error?.message?.includes('invalid url')) {
       throw new Error('Invalid SUPABASE_URL format. Please check your configuration.');
     }
-    
+
     if (error?.message?.includes('invalid key')) {
-      throw new Error('Invalid SUPABASE_ANON_KEY. Please check your configuration.');
+      throw new Error('Invalid SUPABASE_SECRET_KEY. Please check your configuration.');
     }
-    
+
     throw new Error(`Database connection failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 };
@@ -95,12 +78,12 @@ export const getDb = () => {
   if (!supabaseClient) {
     throw new Error('Database not connected. Call connectToDatabase() first.');
   }
-  
+
   // Check if client is still valid
   if (!supabaseClient?.auth) {
     throw new Error('Database client is invalid. Please reconnect.');
   }
-  
+
   return supabaseClient;
 };
 

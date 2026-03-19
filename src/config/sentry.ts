@@ -11,13 +11,15 @@ export const initSentry = () => {
   Sentry.init({
     dsn: process.env.SENTRY_DSN,
     environment: process.env.NODE_ENV || 'development',
-    
+
     // Performance monitoring
-    tracesSampleRate: process.env.NODE_ENV === 'production' ? 0.1 : 1.0,
-    
+    // Tracing: Sample 1% of transactions regardless of environment to save quota
+    tracesSampleRate: 0.01,
+
     // Error sampling
-    sampleRate: process.env.NODE_ENV === 'production' ? 0.1 : 1.0,
-    
+    // Errors: Capture 100% of errors (Critical for debugging)
+    sampleRate: 1.0,
+
     // Additional configuration
     beforeSend(event: any) {
       // Filter out common errors
@@ -29,7 +31,7 @@ export const initSentry = () => {
       }
       return event;
     },
-    
+
     // Environment variables to send
     initialScope: {
       tags: {

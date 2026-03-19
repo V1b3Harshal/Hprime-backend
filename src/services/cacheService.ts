@@ -8,7 +8,7 @@ interface CacheOptions {
 }
 
 interface CacheEntry {
-  data: any;
+  data: unknown;
   timestamp: number;
   ttl: number;
   tags?: string[] | undefined;
@@ -18,7 +18,7 @@ interface CacheEntry {
 class CacheService {
   private static instance: CacheService;
   private memoryCache = new Map<string, CacheEntry>();
-  private pendingRequests = new Map<string, Promise<any>>();
+  private pendingRequests = new Map<string, Promise<unknown>>();
   private readonly MAX_MEMORY_SIZE = 100; // Max items in memory cache
   private readonly CLEANUP_INTERVAL = 300000; // 5 minutes
 
@@ -37,7 +37,7 @@ class CacheService {
   /**
    * Multi-level cache get (Memory -> Redis)
    */
-  async get(key: string): Promise<any | null> {
+  async get(key: string): Promise<unknown | null> {
     // Check memory cache first
     const memoryEntry = this.memoryCache.get(key);
     if (memoryEntry && !this.isExpired(memoryEntry)) {
@@ -49,10 +49,10 @@ class CacheService {
     try {
       const redis = getRedisClient();
       const cacheKey = `cache:${key}`;
-      const redisData = await redis.get(cacheKey);
+      const redisData = await redis.get(cacheKey) as string | null;
 
-      if (redisData?.result) {
-        const entry: CacheEntry = JSON.parse(redisData.result);
+      if (redisData) {
+        const entry: CacheEntry = JSON.parse(redisData);
 
         // Promote to memory cache if frequently accessed
         if (entry.hits > 5) {
@@ -77,7 +77,7 @@ class CacheService {
   /**
    * Multi-level cache set
    */
-  async set(key: string, data: any, options: CacheOptions = {}): Promise<void> {
+  async set(key: string, data: unknown, options: CacheOptions = {}): Promise<void> {
     const entry: CacheEntry = {
       data,
       timestamp: Date.now(),
@@ -167,7 +167,7 @@ class CacheService {
     const pendingRequest = this.pendingRequests.get(key);
     if (pendingRequest) {
       logger.debug(`Deduplicating request for key: ${key}`);
-      return pendingRequest;
+      return pendingRequest as Promise<T>;
     }
 
     // Create new request
@@ -178,7 +178,7 @@ class CacheService {
         // Cache the result
         await this.set(key, result, { ttl });
 
-        return result;
+        return result as T;
       } finally {
         // Remove from pending requests
         this.pendingRequests.delete(key);
@@ -205,7 +205,7 @@ class CacheService {
     const cached = await this.get(cacheKey);
     if (cached) {
       logger.debug(`Cache hit for HTTP request: ${url}`);
-      return cached;
+      return cached as T;
     }
 
     // Make request with deduplication

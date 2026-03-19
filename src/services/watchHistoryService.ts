@@ -1,7 +1,7 @@
 // Watch History Service
 import { getDb } from '../config/database';
 import { logger } from '../utils/logger';
-import { mixpanelService } from '../config/mixpanel';
+import { posthogService } from '../config/posthog';
 import { Sentry } from '../config/sentry';
 
 export interface WatchHistoryEntry {
@@ -49,11 +49,24 @@ class WatchHistoryService {
    */
   async updateWatchHistory(data: UpdateWatchHistoryData): Promise<WatchHistoryEntry> {
     try {
-      logger.info('Updating watch history', {
-        userId: data.userId,
-        contentId: data.contentId,
-        watchedDuration: data.watchedDuration
-      });
+      const { userProfileService } = await import('./userProfileService');
+      const profile = await userProfileService.getProfile(data.userId);
+      if (profile?.preferences?.ghostMode) {
+        logger.info('Ghost Mode enabled, skipping watch history update', { userId: data.userId });
+        return {
+          id: 'ghost',
+          userId: data.userId,
+          contentId: data.contentId,
+          contentType: data.contentType,
+          watchedDuration: data.watchedDuration,
+          totalDuration: data.totalDuration,
+          lastWatched: new Date(),
+          completionPercentage: 0,
+          favorite: false,
+          createdAt: new Date(),
+          updatedAt: new Date()
+        };
+      }
 
       const completionPercentage = data.totalDuration > 0
         ? Math.min((data.watchedDuration / data.totalDuration) * 100, 100)
@@ -121,7 +134,7 @@ class WatchHistoryService {
       }
 
       // Track watch history update
-      await mixpanelService.track('watch_history_updated', {
+      posthogService.track('watch_history_updated', {
         contentId: data.contentId,
         contentType: data.contentType,
         watchedDuration: data.watchedDuration,
@@ -129,7 +142,7 @@ class WatchHistoryService {
         isFavorite: result.favorite
       }, data.userId);
 
-      logger.info('Watch history updated successfully', { 
+      logger.info('Watch history updated successfully', {
         entryId: result.id,
         completionPercentage: completionPercentage
       });
@@ -180,7 +193,7 @@ class WatchHistoryService {
       }
 
       // Track watch history access
-      await mixpanelService.track('watch_history_accessed', {
+      posthogService.track('watch_history_accessed', {
         filters,
         resultCount: data?.length || 0
       }, userId);
@@ -234,7 +247,7 @@ class WatchHistoryService {
         // Toggle favorite
         const { data: updated, error } = await this.getDb()
           .from('watch_history')
-          .update({ 
+          .update({
             favorite: !existing.favorite,
             updated_at: new Date().toISOString()
           })
@@ -247,7 +260,7 @@ class WatchHistoryService {
         }
 
         // Track favorite toggle
-        await mixpanelService.track('favorite_toggled', {
+        posthogService.track('favorite_toggled', {
           contentId,
           contentType,
           isFavorite: !existing.favorite
@@ -275,7 +288,7 @@ class WatchHistoryService {
         }
 
         // Track favorite creation
-        await mixpanelService.track('favorite_created', {
+        posthogService.track('favorite_created', {
           contentId,
           contentType
         }, userId);
@@ -305,7 +318,7 @@ class WatchHistoryService {
       }
 
       // Track removal
-      await mixpanelService.track('watch_history_removed', {
+      posthogService.track('watch_history_removed', {
         contentId
       }, userId);
 
@@ -338,16 +351,12 @@ class WatchHistoryService {
         throw new Error(`Failed to clear watch history: ${error.message}`);
       }
 
-      const deletedCount = data?.length || 0;
-
-      // Track clear action
-      await mixpanelService.track('watch_history_cleared', {
-        contentType,
-        deletedCount
+      // Track clear
+      posthogService.track('watch_history_cleared', {
+        contentType: contentType || 'all'
       }, userId);
 
-      logger.info('Watch history cleared', { userId, contentType, deletedCount });
-      return deletedCount;
+      return data?.length || 0;
     } catch (error) {
       logger.error('Error clearing watch history:', error);
       Sentry.captureException(error);
@@ -358,7 +367,7 @@ class WatchHistoryService {
   /**
    * Get watch statistics
    */
-  async getWatchStatistics(userId: string, days: number = 30): Promise<any> {
+  async getWatchStatistics(userId: string, days: number = 30): Promise<unknown> {
     try {
       const startDate = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
 

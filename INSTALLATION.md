@@ -48,8 +48,8 @@ Required variables:
 
 - `JWT_SECRET`: Your JWT secret key (minimum 32 characters)
 - `SUPABASE_URL`: Supabase project URL
-- `SUPABASE_ANON_KEY`: Supabase anonymous key
-- `SUPABASE_SERVICE_ROLE_KEY`: Supabase service role key
+- `SUPABASE_PUBLISHABLE_KEY`: Supabase publishable key
+- `SUPABASE_SECRET_KEY`: Supabase secret key
 - `TMDB_API_KEY`: The Movie Database API key
 - `TRAKT_CLIENT_ID`: Trakt.tv client ID
 - `PROVIDERS_BACKEND_URL`: URL to your providers backend

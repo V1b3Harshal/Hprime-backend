@@ -49,7 +49,7 @@ export const cloudflareAPI = {
       });
 
       const result = await response.json();
-      
+
       if (result.success) {
         logger.info('Cloudflare cache purged successfully');
         return true;
@@ -83,7 +83,7 @@ export const cloudflareAPI = {
       });
 
       const result = await response.json();
-      
+
       if (result.success) {
         logger.info(`DNS record created: ${name} -> ${content}`);
         return result.result;
@@ -112,7 +112,7 @@ export const cloudflareAPI = {
       );
 
       const result = await response.json();
-      
+
       if (result.success) {
         return result.result;
       } else {
@@ -137,7 +137,7 @@ export const cloudflareAPI = {
       });
 
       const result = await response.json();
-      
+
       if (result.success) {
         return result.result;
       } else {
@@ -158,7 +158,7 @@ export const createCacheInvalidationMiddleware = () => {
       // Only invalidate cache for certain endpoints
       if (request.method === 'POST' || request.method === 'PUT' || request.method === 'DELETE') {
         const url = request.url;
-        
+
         // Invalidate cache for content-related endpoints
         if (url.includes('/movies') || url.includes('/tv-series') || url.includes('/auth')) {
           await cloudflareAPI.purgeCache([`${request.protocol}://${request.hostname}${url}`]);
@@ -167,14 +167,14 @@ export const createCacheInvalidationMiddleware = () => {
     } catch (error) {
       logger.error('Cache invalidation failed:', error);
     }
-    
+
     done();
   };
 };
 
 // Rate limiting using Cloudflare
 export const createCloudflareRateLimit = (_requests: number, _window: number) => {
-  return async (_request: any, _reply: any) => {
+  return async (_request: unknown, _reply: unknown) => {
     // This would integrate with Cloudflare's rate limiting API
     // For now, we'll use our existing rate limiting
     return true; // Allow request
