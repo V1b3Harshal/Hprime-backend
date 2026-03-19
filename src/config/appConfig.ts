@@ -40,8 +40,11 @@ export const getAppConfig = (): AppConfig => {
     'http://localhost:3002',
     'http://127.0.0.1:3000',
     'http://127.0.0.1:3001',
-    'http://127.0.0.1:3002'
-  ];
+    'http://127.0.0.1:3002',
+    'https://www.hprime.xyz',
+    'https://hprime.xyz',
+    env.FRONTEND_URL
+  ].filter(Boolean) as string[];
 
   return {
     port,

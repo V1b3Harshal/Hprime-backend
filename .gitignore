@@ -120,5 +120,6 @@ temp/
 
 # If you want to keep lock files, uncomment the appropriate line above
 # and remove this line
-package-lock.json
 pnpm-lock.yaml
+
+startup.log
