@@ -1,0 +1,45 @@
+services:
+  - type: web
+    name: hprime-backend
+    env: docker
+    region: oregon # Change to frankfurt if you prefer EU
+    plan: free
+    branch: main
+    healthCheckPath: /health
+    dockerfilePath: ./Dockerfile
+    envVars:
+      # General Settings
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 3000
+      - key: FRONTEND_URL
+        value: https://www.hprime.xyz
+      - key: CORS_ORIGIN
+        value: https://www.hprime.xyz
+      - key: INTERNAL_API_KEY
+        value: 5ef0ad5c74b1c1a361c289ae1f71aa5ce3bf90b06b3effd9fb9cd13d636c9163
+
+      # Supabase
+      - key: SUPABASE_URL
+        value: https://avjztlppbdvwtohcskmz.supabase.co
+      - key: SUPABASE_PUBLISHABLE_KEY
+        value: sb_publishable_6UpWL3BR85BL2hu32LYZmA_-BAKpbnS
+      - key: SUPABASE_SECRET_KEY
+        value: sb_secret_VU8Nll7Lkk2EfOpDsEikfw_mm4ye3SO
+      - key: SUPABASE_ANON_KEY
+        value: sb_publishable_6UpWL3BR85BL2hu32LYZmA_-BAKpbnS
+      - key: SUPABASE_SERVICE_KEY
+        value: sb_secret_VU8Nll7Lkk2EfOpDsEikfw_mm4ye3SO
+
+      # Redis Cache
+      - key: UPSTASH_REDIS_REST_URL
+        value: https://crack-kiwi-21699.upstash.io
+      - key: UPSTASH_REDIS_REST_TOKEN
+        value: AVTDAAIncDJmMDI0NWM4YjNkMmE0YmMxYWJiMDA1OGQ4YmFjNmMwY3AyMjE2OTk
+
+      # Analytics & Security
+      - key: POSTHOG_API_KEY
+        value: phc_Q9XoOlmaG2rFW8CrhVFcW6sfXeR9FMCBIjuHxkRusgD
+      - key: CF_TURNSTILE_SECRET_KEY
+        value: 0x4AAAAAACsya-sHifkyAr863pw0Jbcan-U
