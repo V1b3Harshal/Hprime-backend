@@ -51,3 +51,15 @@ services:
         value: dc7e188141ab32e3ac9efffcda02d2b5
       - key: SENTRY_DSN
         value: https://c0e74013444211155986927a3c301ae9@o4508493405749248.ingest.us.sentry.io/4508493408043008
+
+      # ImageKit & Better Uptime (Missed previously in Render config)
+      - key: IMAGEKIT_PUBLIC_KEY
+        value: public_y72RHg0/kBS1b/k8+3bzYq9yla0=
+      - key: IMAGEKIT_PRIVATE_KEY
+        value: private_qf50LhxoJjErqQCKml9TCqsqhgU=
+      - key: IMAGEKIT_URL_ENDPOINT
+        value: https://ik.imagekit.io/tbw5e1rlh/
+      - key: BETTER_UPTIME_API_KEY
+        value: r8fXGoKBceDSTgPhPJDDcz2G
+      - key: BETTER_UPTIME_HEARTBEAT_URL
+        value: https://uptime.betterstack.com/api/v1/heartbeat/jxaYcQdYXy1PLXawvxbkPdGk
