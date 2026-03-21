@@ -563,7 +563,7 @@ const userRoutes: FastifyPluginAsync = async (f) => {
   });
   type HeartbeatBodyType = { Body: Static<typeof HeartbeatBodySchema> };
 
-  fastify.post<HeartbeatBodyType>('/heartbeat', {
+  fastify.post<HeartbeatBodyType>('/sync-session', {
     schema: {
       body: HeartbeatBodySchema
     }

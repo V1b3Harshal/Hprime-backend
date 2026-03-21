@@ -350,8 +350,8 @@ export class App {
                             `${request.protocol}://${request.hostname}/v1/user/watch-history*`
                         ];
 
-                        // Exclude heartbeat from cache invalidation
-                        if (url.includes('/heartbeat')) {
+                        // Exclude sync-session from cache invalidation
+                        if (url.includes('/sync-session')) {
                             urlsToPurge = [];
                         }
                     } else if (url.includes('/v1/movies') || url.includes('/v1/tv-series')) {
