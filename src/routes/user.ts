@@ -1,5 +1,7 @@
-// User Management Routes
-import { FastifyPluginAsync, FastifyRequest, FastifyReply } from 'fastify';
+import { FastifyPluginAsync } from 'fastify';
+import { TypeBoxTypeProvider } from '@fastify/type-provider-typebox';
+import { Type, Static } from '@sinclair/typebox';
+
 import { userSessionService } from '../services/userSessionService';
 import { watchHistoryService } from '../services/watchHistoryService';
 import { userProfileService } from '../services/userProfileService';
@@ -8,15 +10,20 @@ import { logger } from '../utils/logger';
 import { posthogService } from '../config/posthog';
 import { getRedisClient, RedisKeys } from '../config/redis';
 import { getDb } from '../config/database';
-
-import { z } from 'zod';
 import { ResponseHandler } from '../utils/responseHandler';
 import { loginSessionService } from '../services/loginSessionService';
+import { UpdateProfileData } from '../services/userProfileService';
 
 import { authMiddleware } from '../middleware/auth';
 import { userActivityService } from '../services/userActivityService';
 
-const userRoutes: FastifyPluginAsync = async (fastify) => {
+type AuthProps = {
+  user: { id: string; email?: string; [key: string]: unknown };
+  sessionId: string;
+};
+
+const userRoutes: FastifyPluginAsync = async (f) => {
+  const fastify = f.withTypeProvider<TypeBoxTypeProvider>();
   // Authentication middleware for all user routes
   fastify.addHook('onRequest', authMiddleware);
 
@@ -24,32 +31,23 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
   // USER SESSION ENDPOINTS
   // =====================
 
+  const StartSessionBodySchema = Type.Object({
+    contentId: Type.String({ maxLength: 50 }),
+    contentType: Type.Union([Type.Literal('movie'), Type.Literal('tv')]),
+    initialProgress: Type.Optional(Type.Number({ minimum: 0 }))
+  });
+  
+  type StartSessionType = { Body: Static<typeof StartSessionBodySchema> };
+
   // Start a new user session
-  fastify.post('/session/start', async (request: FastifyRequest, reply: FastifyReply) => {
+  fastify.post<StartSessionType>('/session/start', {
+    schema: {
+      body: StartSessionBodySchema
+    }
+  }, async (request, reply) => {
     try {
-      const user = (request as any).user;
-
-      // Zod Schema for validation
-      const startSessionSchema = z.object({
-        contentId: z.string().max(50),
-        contentType: z.enum(['movie', 'tv']),
-        initialProgress: z.number().min(0).optional()
-      });
-
-      // Validate request body
-      const result = startSessionSchema.safeParse(request.body);
-
-      if (!result.success) {
-        return ResponseHandler.error(
-          reply,
-          'Validation failed',
-          400,
-          'VALIDATION_ERROR',
-          result.error.format()
-        );
-      }
-
-      const { contentId, contentType, initialProgress } = result.data;
+      const { user } = request as unknown as AuthProps;
+      const { contentId, contentType, initialProgress } = request.body;
 
       // Check for existing active session
       const existingSession = await userSessionService.getActiveSession(user.id, contentId);
@@ -86,35 +84,31 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
 
       return ResponseHandler.success(reply, session, 201);
     } catch (error) {
-      logErrorWithDetails(error, { userId: (request as any).user?.id, action: 'start_session' });
+      logErrorWithDetails(error, { userId: (request as unknown as AuthProps).user?.id, action: 'start_session' });
       return ResponseHandler.error(reply, 'Failed to start session', 500, 'SESSION_START_ERROR');
     }
   });
 
+  const ProgressParamsSchema = Type.Object({
+    sessionId: Type.String({ maxLength: 50 })
+  });
+  const ProgressBodySchema = Type.Object({
+    currentTime: Type.Number({ minimum: 0 }),
+    totalDuration: Type.Optional(Type.Number({ minimum: 0 }))
+  });
+  type ProgressType = { Params: Static<typeof ProgressParamsSchema>, Body: Static<typeof ProgressBodySchema> };
+
   // Update session progress
-  fastify.put('/session/:sessionId/progress', {
+  fastify.put<ProgressType>('/session/:sessionId/progress', {
     schema: {
-      params: {
-        type: 'object',
-        required: ['sessionId'],
-        properties: {
-          sessionId: { type: 'string', maxLength: 50 }
-        }
-      },
-      body: {
-        type: 'object',
-        required: ['currentTime'],
-        properties: {
-          currentTime: { type: 'number', minimum: 0 },
-          totalDuration: { type: 'number', minimum: 0 }
-        }
-      }
+      params: ProgressParamsSchema,
+      body: ProgressBodySchema
     }
-  }, async (request: FastifyRequest, reply: FastifyReply) => {
+  }, async (request, reply) => {
     try {
-      const user = (request as any).user;
-      const { sessionId } = request.params as any;
-      const { currentTime, totalDuration } = request.body as any;
+      const { user } = request as unknown as AuthProps;
+      const { sessionId } = request.params;
+      const { currentTime, totalDuration } = request.body;
 
       // Verify session belongs to user
       const session = await userSessionService.getSession(sessionId);
@@ -129,7 +123,7 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
       const updatedSession = await userSessionService.updateProgress({
         sessionId,
         currentTime,
-        totalDuration
+        ...(totalDuration !== undefined ? { totalDuration } : {})
       });
 
       // Track progress update event (only for significant progress updates)
@@ -149,7 +143,7 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
         contentId: session.contentId,
         contentType: session.contentType,
         watchedDuration: currentTime,
-        totalDuration: totalDuration || session.totalDuration,
+        totalDuration: totalDuration || session.totalDuration || 0,
         watchSessionId: sessionId
       });
 
@@ -161,29 +155,25 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  const EndParamsSchema = Type.Object({
+    sessionId: Type.String({ maxLength: 50 })
+  });
+  const EndBodySchema = Type.Object({
+    finalProgress: Type.Optional(Type.Number({ minimum: 0 })),
+    totalDuration: Type.Optional(Type.Number({ minimum: 0 }))
+  });
+  type EndType = { Params: Static<typeof EndParamsSchema>, Body: Static<typeof EndBodySchema> };
+
   // End a session
-  fastify.post('/session/:sessionId/end', {
+  fastify.post<EndType>('/session/:sessionId/end', {
     schema: {
-      params: {
-        type: 'object',
-        required: ['sessionId'],
-        properties: {
-          sessionId: { type: 'string', maxLength: 50 }
-        }
-      },
-      body: {
-        type: 'object',
-        properties: {
-          finalProgress: { type: 'number', minimum: 0 },
-          totalDuration: { type: 'number', minimum: 0 }
-        }
-      }
+      params: EndParamsSchema,
+      body: Type.Optional(EndBodySchema)
     }
-  }, async (request: FastifyRequest, reply: FastifyReply) => {
+  }, async (request, reply) => {
     try {
-      const user = (request as any).user;
-      const { sessionId } = request.params as any;
-      // const { finalProgress, totalDuration } = request.body as any; // Unused now
+      const { user } = request as unknown as AuthProps;
+      const { sessionId } = request.params;
 
       // Verify session belongs to user
       const session = await userSessionService.getSession(sessionId);
@@ -210,10 +200,9 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Get user active login sessions (Devices)
-  fastify.get('/sessions/active', async (request: FastifyRequest, reply: FastifyReply) => {
+  fastify.get('/sessions/active', async (request, reply) => {
     try {
-      const user = (request as any).user;
-      const currentSid = (request as any).sessionId;
+      const { user, sessionId: currentSid } = request as unknown as AuthProps;
 
       const sessions = await loginSessionService.getActiveSessions(user.id);
 
@@ -231,10 +220,19 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  const RevokeParamsSchema = Type.Object({
+    sessionId: Type.String()
+  });
+  type RevokeType = { Params: Static<typeof RevokeParamsSchema> };
+
   // Revoke a specific login session
-  fastify.post('/sessions/:sessionId/revoke', async (request: FastifyRequest<{ Params: { sessionId: string } }>, reply: FastifyReply) => {
+  fastify.post<RevokeType>('/sessions/:sessionId/revoke', {
+    schema: {
+      params: RevokeParamsSchema
+    }
+  }, async (request, reply) => {
     try {
-      const user = (request as any).user;
+      const { user } = request as unknown as AuthProps;
       const { sessionId } = request.params;
 
       await loginSessionService.revokeSession(user.id, sessionId);
@@ -246,9 +244,9 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Get user active watch sessions (Renamed for clarity)
-  fastify.get('/watch-sessions/active', async (request: FastifyRequest, reply: FastifyReply) => {
+  fastify.get('/watch-sessions/active', async (request, reply) => {
     try {
-      const user = (request as any).user;
+      const { user } = request as unknown as AuthProps;
       const sessions = await userSessionService.getUserActiveSessions(user.id);
       return { success: true, data: sessions };
     } catch (error) {
@@ -259,9 +257,9 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Get user favorites
-  fastify.get('/favorites', async (request: FastifyRequest, reply: FastifyReply) => {
+  fastify.get('/favorites', async (request, reply) => {
     try {
-      const user = (request as any).user;
+      const { user } = request as unknown as AuthProps;
 
       // Use database view for better performance and consistency
       const { data, error } = await getDb()
@@ -285,25 +283,25 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
   // WATCH HISTORY ENDPOINTS
   // =====================
 
+  const WatchHistoryQuerySchema = Type.Object({
+    contentType: Type.Optional(Type.Union([Type.Literal('movie'), Type.Literal('tv')])),
+    isFavorite: Type.Optional(Type.Boolean()),
+    minCompletion: Type.Optional(Type.Number({ minimum: 0, maximum: 100 })),
+    maxCompletion: Type.Optional(Type.Number({ minimum: 0, maximum: 100 })),
+    limit: Type.Optional(Type.Number({ minimum: 1, maximum: 100 })),
+    offset: Type.Optional(Type.Number({ minimum: 0 }))
+  });
+  type WatchHistoryQueryType = { Querystring: Static<typeof WatchHistoryQuerySchema> };
+
   // Get watch history
-  fastify.get('/watch-history', {
+  fastify.get<WatchHistoryQueryType>('/watch-history', {
     schema: {
-      querystring: {
-        type: 'object',
-        properties: {
-          contentType: { type: 'string', enum: ['movie', 'tv'] },
-          isFavorite: { type: 'boolean' },
-          minCompletion: { type: 'number', minimum: 0, maximum: 100 },
-          maxCompletion: { type: 'number', minimum: 0, maximum: 100 },
-          limit: { type: 'number', minimum: 1, maximum: 100 },
-          offset: { type: 'number', minimum: 0 }
-        }
-      }
+      querystring: WatchHistoryQuerySchema
     }
-  }, async (request: FastifyRequest, reply: FastifyReply) => {
+  }, async (request, reply) => {
     try {
-      const user = (request as any).user;
-      const filters = request.query as any;
+      const { user } = request as unknown as AuthProps;
+      const filters = request.query;
 
       const history = await watchHistoryService.getWatchHistory(user.id, filters);
       return { success: true, data: history };
@@ -314,20 +312,20 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  const LimitQuerySchema = Type.Object({
+    limit: Type.Optional(Type.Number({ minimum: 1, maximum: 50, default: 10 }))
+  });
+  type LimitQueryType = { Querystring: Static<typeof LimitQuerySchema> };
+
   // Get recently watched
-  fastify.get('/recently-watched', {
+  fastify.get<LimitQueryType>('/recently-watched', {
     schema: {
-      querystring: {
-        type: 'object',
-        properties: {
-          limit: { type: 'number', minimum: 1, maximum: 50 }
-        }
-      }
+      querystring: LimitQuerySchema
     }
-  }, async (request: FastifyRequest, reply: FastifyReply) => {
+  }, async (request, reply) => {
     try {
-      const user = (request as any).user;
-      const { limit = 10 } = request.query as any;
+      const { user } = request as unknown as AuthProps;
+      const { limit } = request.query;
 
       const recentlyWatched = await watchHistoryService.getRecentlyWatched(user.id, limit);
       return { success: true, data: recentlyWatched };
@@ -339,26 +337,21 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Get continue watching
-  fastify.get('/continue-watching', {
+  fastify.get<LimitQueryType>('/continue-watching', {
     schema: {
-      querystring: {
-        type: 'object',
-        properties: {
-          limit: { type: 'number', minimum: 1, maximum: 50 }
-        }
-      }
+      querystring: LimitQuerySchema
     }
-  }, async (request: FastifyRequest, reply: FastifyReply) => {
+  }, async (request, reply) => {
     try {
-      const user = (request as any).user;
-      const { limit = 10 } = request.query as any;
+      const { user } = request as unknown as AuthProps;
+      const { limit } = request.query;
 
       // Use database view for better performance and consistency
       const { data, error } = await getDb()
         .from('continue_watching')
         .select('*')
         .eq('user_id', user.id)
-        .limit(limit);
+        .limit(limit || 10);
 
       if (error) {
         throw new Error(`Failed to fetch continue watching: ${error.message}`);
@@ -372,29 +365,25 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  const ToggleFavParamsSchema = Type.Object({
+    contentId: Type.String({ maxLength: 50 })
+  });
+  const ToggleFavBodySchema = Type.Object({
+    contentType: Type.Union([Type.Literal('movie'), Type.Literal('tv')])
+  });
+  type ToggleFavType = { Params: Static<typeof ToggleFavParamsSchema>, Body: Static<typeof ToggleFavBodySchema> };
+
   // Toggle favorite
-  fastify.post('/favorites/:contentId', {
+  fastify.post<ToggleFavType>('/favorites/:contentId', {
     schema: {
-      params: {
-        type: 'object',
-        required: ['contentId'],
-        properties: {
-          contentId: { type: 'string', maxLength: 50 }
-        }
-      },
-      body: {
-        type: 'object',
-        required: ['contentType'],
-        properties: {
-          contentType: { type: 'string', enum: ['movie', 'tv'] }
-        }
-      }
+      params: ToggleFavParamsSchema,
+      body: ToggleFavBodySchema
     }
-  }, async (request: FastifyRequest, reply: FastifyReply) => {
+  }, async (request, reply) => {
     try {
-      const user = (request as any).user;
-      const { contentId } = request.params as any;
-      const { contentType } = request.body as any;
+      const { user } = request as unknown as AuthProps;
+      const { contentId } = request.params;
+      const { contentType } = request.body;
 
       const favorite = await watchHistoryService.toggleFavorite(user.id, contentId, contentType);
       return { success: true, data: favorite };
@@ -405,21 +394,20 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  const ContentIdParamsSchema = Type.Object({
+    contentId: Type.String({ maxLength: 50 })
+  });
+  type ContentIdParamsType = { Params: Static<typeof ContentIdParamsSchema> };
+
   // Remove from watch history
-  fastify.delete('/watch-history/:contentId', {
+  fastify.delete<ContentIdParamsType>('/watch-history/:contentId', {
     schema: {
-      params: {
-        type: 'object',
-        required: ['contentId'],
-        properties: {
-          contentId: { type: 'string', maxLength: 50 }
-        }
-      }
+      params: ContentIdParamsSchema
     }
-  }, async (request: FastifyRequest, reply: FastifyReply) => {
+  }, async (request, reply) => {
     try {
-      const user = (request as any).user;
-      const { contentId } = request.params as any;
+      const { user } = request as unknown as AuthProps;
+      const { contentId } = request.params;
 
       const success = await watchHistoryService.removeWatchHistory(user.id, contentId);
       return { success };
@@ -430,20 +418,20 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  const ClearWatchHistoryQuerySchema = Type.Object({
+    contentType: Type.Optional(Type.Union([Type.Literal('movie'), Type.Literal('tv')]))
+  });
+  type ClearWatchHistoryQueryType = { Querystring: Static<typeof ClearWatchHistoryQuerySchema> };
+
   // Clear watch history
-  fastify.delete('/watch-history', {
+  fastify.delete<ClearWatchHistoryQueryType>('/watch-history', {
     schema: {
-      querystring: {
-        type: 'object',
-        properties: {
-          contentType: { type: 'string', enum: ['movie', 'tv'] }
-        }
-      }
+      querystring: ClearWatchHistoryQuerySchema
     }
-  }, async (request: FastifyRequest, reply: FastifyReply) => {
+  }, async (request, reply) => {
     try {
-      const user = (request as any).user;
-      const { contentType } = request.query as any;
+      const { user } = request as unknown as AuthProps;
+      const { contentType } = request.query;
 
       const deletedCount = await watchHistoryService.clearWatchHistory(user.id, contentType);
       return { success: true, deletedCount };
@@ -454,20 +442,20 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  const WatchStatsQuerySchema = Type.Object({
+    days: Type.Optional(Type.Number({ minimum: 1, maximum: 365, default: 30 }))
+  });
+  type WatchStatsQueryType = { Querystring: Static<typeof WatchStatsQuerySchema> };
+
   // Get watch statistics
-  fastify.get('/watch-statistics', {
+  fastify.get<WatchStatsQueryType>('/watch-statistics', {
     schema: {
-      querystring: {
-        type: 'object',
-        properties: {
-          days: { type: 'number', minimum: 1, maximum: 365 }
-        }
-      }
+      querystring: WatchStatsQuerySchema
     }
-  }, async (request: FastifyRequest, reply: FastifyReply) => {
+  }, async (request, reply) => {
     try {
-      const user = (request as any).user;
-      const { days = 30 } = request.query as any;
+      const { user } = request as unknown as AuthProps;
+      const { days } = request.query;
 
       const stats = await watchHistoryService.getWatchStatistics(user.id, days);
       return { success: true, data: stats };
@@ -483,9 +471,9 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
   // =====================
 
   // Get user profile
-  fastify.get('/profile', async (request: FastifyRequest, reply: FastifyReply) => {
+  fastify.get('/profile', async (request, reply) => {
     try {
-      const user = (request as any).user;
+      const { user } = request as unknown as AuthProps;
       const profile = await userProfileService.getOrCreateProfile(user.id);
       return { success: true, data: profile };
     } catch (error) {
@@ -495,24 +483,24 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  const ProfileBodySchema = Type.Object({
+    displayName: Type.Optional(Type.String({ maxLength: 100 })),
+    avatar: Type.Optional(Type.String({ maxLength: 500 })),
+    bio: Type.Optional(Type.String({ maxLength: 500 })),
+    preferences: Type.Optional(Type.Unknown()),
+    watchPreferences: Type.Optional(Type.Unknown())
+  });
+  type ProfileBodyType = { Body: Static<typeof ProfileBodySchema> };
+
   // Update user profile
-  fastify.put('/profile', {
+  fastify.put<ProfileBodyType>('/profile', {
     schema: {
-      body: {
-        type: 'object',
-        properties: {
-          displayName: { type: 'string', maxLength: 100 },
-          avatar: { type: 'string', maxLength: 500 },
-          bio: { type: 'string', maxLength: 500 },
-          preferences: { type: 'object' },
-          watchPreferences: { type: 'object' }
-        }
-      }
+      body: ProfileBodySchema
     }
-  }, async (request: FastifyRequest, reply: FastifyReply) => {
+  }, async (request, reply) => {
     try {
-      const user = (request as any).user;
-      const updateData = request.body as any;
+      const { user } = request as unknown as AuthProps;
+      const updateData = request.body as UpdateProfileData;
 
       const profile = await userProfileService.updateProfile(user.id, updateData);
       return { success: true, data: profile };
@@ -531,9 +519,9 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Upload user avatar
-  fastify.post('/me/avatar', async (request: FastifyRequest, reply: FastifyReply) => {
+  fastify.post('/me/avatar', async (request, reply) => {
     try {
-      const user = (request as any).user;
+      const { user } = request as unknown as AuthProps;
       const data = await request.file();
 
       if (!data) {
@@ -551,9 +539,9 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   // Get profile statistics
-  fastify.get('/profile/statistics', async (request: FastifyRequest, reply: FastifyReply) => {
+  fastify.get('/profile/statistics', async (request, reply) => {
     try {
-      const user = (request as any).user;
+      const { user } = request as unknown as AuthProps;
       const stats = await userProfileService.getProfileStatistics(user.id);
       return { success: true, data: stats };
     } catch (error) {
@@ -568,24 +556,22 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
   // USER ACTIVITY (HEARTBEAT)
   // =====================
 
-  fastify.post('/heartbeat', {
-    schema: {
-      body: {
-        type: 'object',
-        properties: {
-          path: { type: 'string' },
-          action: { type: 'string' },
-          metadata: { type: 'object' }
-        }
-      }
-    }
-  }, async (request: FastifyRequest, reply: FastifyReply) => {
-    try {
-      const user = (request as any).user;
-      const { path, action, metadata } = request.body as any;
-      const db = getDb();
+  const HeartbeatBodySchema = Type.Object({
+    path: Type.Optional(Type.String()),
+    action: Type.Optional(Type.String()),
+    metadata: Type.Optional(Type.Unknown())
+  });
+  type HeartbeatBodyType = { Body: Static<typeof HeartbeatBodySchema> };
 
-      const sessionId = (request as any).sessionId; // Attached by auth middleware
+  fastify.post<HeartbeatBodyType>('/heartbeat', {
+    schema: {
+      body: HeartbeatBodySchema
+    }
+  }, async (request, reply) => {
+    try {
+      const { user, sessionId } = request as unknown as AuthProps;
+      const { path, action, metadata } = request.body;
+      const db = getDb();
 
       // Merge System Metadata
       const enrichedMetadata = {
@@ -606,7 +592,7 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
       await db.from('user_activity').upsert(payload);
 
       // 2. Log History (Append to Log)
-      await userActivityService.logActivity(user.id, path, action, enrichedMetadata);
+      await userActivityService.logActivity(user.id, path || 'unknown', action || 'unknown', enrichedMetadata);
 
       return { success: true };
     } catch (error) {
@@ -615,13 +601,21 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  const ConcurrencyQuerySchema = Type.Object({
+    tabId: Type.Optional(Type.String())
+  });
+  type ConcurrencyQueryType = { Querystring: Static<typeof ConcurrencyQuerySchema> };
+
   // [NEW] Check for Concurrent Sessions
-  fastify.get('/concurrency', {
-    preHandler: [authMiddleware]
-  }, async (request: FastifyRequest) => {
+  fastify.get<ConcurrencyQueryType>('/concurrency', {
+    preHandler: [authMiddleware],
+    schema: {
+      querystring: ConcurrencyQuerySchema
+    }
+  }, async (request) => {
     try {
-      const user = (request as any).user;
-      const { tabId } = request.query as any;
+      const { user } = request as unknown as AuthProps;
+      const { tabId } = request.query;
       const db = getDb();
       // ... logic ...
 
@@ -654,9 +648,8 @@ const userRoutes: FastifyPluginAsync = async (fastify) => {
   // [NEW] Revoke All Other Sessions (Force Play)
   fastify.post('/revoke-others', {
     preHandler: [authMiddleware]
-  }, async (request: FastifyRequest) => {
-    const user = (request as any).user;
-    const sessionId = (request as any).sessionId;
+  }, async (request) => {
+    const { user, sessionId } = request as unknown as AuthProps;
     const db = getDb();
 
     // 1. Revoke in Login Sessions (Backend enforcement)

@@ -21,10 +21,15 @@ export async function verifyTurnstile(token: string | undefined): Promise<boolea
         formData.append('secret', secretKey);
         formData.append('response', token);
 
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5000); // Fail fast in 5 seconds
+
         const result = await fetch(url, {
             body: formData,
             method: 'POST',
+            signal: controller.signal
         });
+        clearTimeout(timeout);
 
         const outcome = await result.json();
         return !!outcome.success;
