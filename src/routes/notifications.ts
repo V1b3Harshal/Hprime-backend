@@ -31,10 +31,15 @@ const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
       // Store token in Supabase (Handled by user service usually)
       logger.info(`Registering device: ${token} for user ${userId || 'anonymous'} on ${platform || 'web'}`);
 
-      if (topic) {
-        const messaging = getFirebaseMessaging();
-        await messaging.subscribeToTopic([token], topic);
-        logger.info(`Subscribed token to topic: ${topic}`);
+      try {
+        if (topic) {
+          const messaging = getFirebaseMessaging();
+          await messaging.subscribeToTopic([token], topic);
+          logger.info(`Subscribed token to topic: ${topic}`);
+        }
+      } catch (fbError: any) {
+        logger.warn(`Firebase messaging subscription skipped: ${fbError.message}`);
+        // Do not throw a 500. The token was received successfully, but Firebase isn't configured.
       }
 
       // Track registration in PostHog
