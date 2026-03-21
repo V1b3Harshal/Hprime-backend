@@ -54,14 +54,13 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
 
       // 1. User Existence Check (Distinguish 404 vs 401)
       try {
-        const adminClient = getSupabaseServiceClient();
-        const { data: { users }, error: listError } = await adminClient.auth.admin.listUsers();
+        const { data: profile } = await getSupabaseServiceClient()
+          .from('user_profiles')
+          .select('user_id')
+          .eq('email', email)
+          .maybeSingle();
 
-        if (listError) {
-          logger.warn('Error listing users for login check:', listError);
-        }
-
-        const userExists = users.some(u => u.email?.toLowerCase() === email.toLowerCase());
+        const userExists = !!profile;
 
         if (!userExists) {
           return ResponseHandler.error(reply, 'Account does not exist. Please sign up first.', 404, 'NOT_FOUND');
@@ -189,17 +188,16 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       // 1. Check if user already exists
       try {
-        const adminClient = getSupabaseServiceClient();
-        const { data: { users }, error: listError } = await adminClient.auth.admin.listUsers();
+        const { data: profile } = await getSupabaseServiceClient()
+          .from('user_profiles')
+          .select('user_id')
+          .eq('email', email)
+          .maybeSingle();
 
-        if (listError) {
-          logger.warn('Error listing users for registration check:', listError);
-        } else {
-          const userExists = users.some(u => u.email?.toLowerCase() === email.toLowerCase());
+        const userExists = !!profile;
 
-          if (userExists) {
+        if (userExists) {
             return ResponseHandler.error(reply, 'Account already exists. Please sign in instead.', 409, 'USER_ALREADY_EXISTS');
-          }
         }
       } catch (adminError) {
         logger.warn('Admin check failed during registration:', adminError);
@@ -283,36 +281,20 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       // 3. User Existence Check (Saves credits)
       try {
-        const adminClient = getSupabaseServiceClient();
-        // listing users by email to check existence
-        // Note: listUsers isn't always efficient but for single email check it's okay for low volume
-        const { data: { users }, error: listError } = await adminClient.auth.admin.listUsers();
-
-        if (listError) {
-          logger.warn('Error listing users for existence check:', listError);
-          // We continue to allow blind send or fail? 
-          // If we can't check, we should probably fail safe or allow. 
-          // Let's treat it as "can't verify" -> "not found" or just continue? 
-          // For credit saving, if we error, we assume it failed.
-        }
-
-        // Filter manually since listUsers search can be fuzzy or unimplemented depending on version
-        const foundUser = users.find(u => u.email?.toLowerCase() === email.toLowerCase());
+        // Query user limits securely using service key to bypass RLS
+        const { data: foundUser } = await getSupabaseServiceClient()
+          .from('user_profiles')
+          .select('user_id, banned')
+          .eq('email', email)
+          .maybeSingle();
 
         if (!foundUser) {
           // Explicitly return 404 to Frontend so it shows "User not found"
-          // This sacrifices enumeration privacy for credit saving/UX as requested
           return ResponseHandler.error(reply, 'No account found with this email.', 404, 'NOT_FOUND');
         }
 
         // CHECK IF USER IS BANNED - block password reset
-        const { data: profile } = await supabase
-          .from('user_profiles')
-          .select('banned')
-          .eq('user_id', foundUser.id)
-          .single();
-
-        if (profile?.banned) {
+        if (foundUser.banned) {
           logger.warn(`Banned user attempted password reset: ${email}`);
           return ResponseHandler.error(
             reply,
