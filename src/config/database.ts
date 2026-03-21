@@ -33,7 +33,7 @@ export const connectToDatabase = async () => {
     );
 
     // Test connection with a simple query
-    const { error } = await supabaseClient.from('users').select('id').limit(1);
+    const { error } = await supabaseClient.from('user_profiles').select('id').limit(1);
 
     if (error) {
       // If users table doesn't exist or other error, try a very basic check that doesn't depend on tables

@@ -43,3 +43,11 @@ services:
         value: phc_Q9XoOlmaG2rFW8CrhVFcW6sfXeR9FMCBIjuHxkRusgD
       - key: CF_TURNSTILE_SECRET_KEY
         value: 0x4AAAAAACsya-sHifkyAr863pw0Jbcan-U
+      
+      # Cloudflare & Sentry
+      - key: CLOUDFLARE_API_TOKEN
+        value: rhqcBt6qSRR-HBuEyLBZPEH_NPpQzAQ2su85qld9
+      - key: CLOUDFLARE_ZONE_ID
+        value: dc7e188141ab32e3ac9efffcda02d2b5
+      - key: SENTRY_DSN
+        value: https://c0e74013444211155986927a3c301ae9@o4508493405749248.ingest.us.sentry.io/4508493408043008

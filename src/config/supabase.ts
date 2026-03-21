@@ -73,7 +73,7 @@ export const supabaseOperations = {
 
     try {
       const { data, error } = await client
-        .from('users')
+        .from('user_profiles')
         .select('*')
         .eq('id', userId)
         .single();
@@ -92,7 +92,7 @@ export const supabaseOperations = {
 
     try {
       const { data, error } = await client
-        .from('users')
+        .from('user_profiles')
         .insert([userData])
         .select()
         .single();
