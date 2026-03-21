@@ -752,14 +752,8 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
 
             logger.info(`Admin ${request.adminUser?.email} sent notification: "${title}"`);
 
-            if (!result.success) {
-                return reply.code(502).send({ 
-                    success: false, 
-                    error: 'Failed to deliver notification',
-                    message: result.error || 'Firebase messaging returned an error. Check service account configuration.'
-                });
-            }
-            
+            // Always log the action so it appears in the in-app notification feed
+            // regardless of whether Firebase push goes through successfully.
             if (adminId) {
                 await logAdminAction({
                     adminId,
@@ -771,10 +765,22 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
                 });
             }
 
-            return { success: true, messageId: result.id };
+            if (!result.success) {
+                logger.warn(`Firebase push failed, but in-app notification saved: ${result.error}`);
+                // Return 200 so the admin dashboard doesn't crash, but include the warning
+                return { 
+                    success: true, 
+                    pushDelivered: false,
+                    warning: 'In-app notification saved, but push delivery failed (Firebase not configured)',
+                    messageId: 'internal-db-only'
+                };
+            }
+
+            return { success: true, pushDelivered: true, messageId: result.id };
         } catch (error) {
             logger.error('Admin send notification error:', error);
-            return reply.code(500).send({ error: 'Failed to send notification', message: error instanceof Error ? error.message : 'Unknown error' });
+            // On hard crash, we still want to throw an error so admin knows
+            return reply.code(500).send({ error: 'Failed to broadcast notification', message: error instanceof Error ? error.message : 'Unknown error' });
         }
     });
 
