@@ -118,8 +118,10 @@ class SecurityService {
   checkIPSecurity(request: FastifyRequest): { allowed: boolean; reason?: string } {
     const clientIP = this.getClientIP(request);
 
-    // Skip IP blocking for localhost in development
-    if (clientIP === '127.0.0.1' || clientIP === '::1' || clientIP.startsWith('127.')) {
+    // Skip IP blocking for localhost and internal/private network IPs
+    // CRITICAL: Render's load balancer uses 10.x.x.x IPs for health checks.
+    // If we block these, Render thinks the server is dead and kills it (SIGTERM).
+    if (this.isInternalIP(clientIP)) {
       return { allowed: true };
     }
 
@@ -138,6 +140,37 @@ class SecurityService {
     this.trackSuspiciousRequest(clientIP);
 
     return { allowed: true };
+  }
+
+  /**
+   * Check if an IP is internal/private (localhost, Docker, Render LB, Kubernetes, etc.)
+   * These MUST never be blocked or tracked as suspicious.
+   */
+  private isInternalIP(ip: string): boolean {
+    return (
+      ip === '127.0.0.1' ||
+      ip === '::1' ||
+      ip.startsWith('127.') ||      // Loopback
+      ip.startsWith('10.') ||        // Private Class A (Render, AWS, K8s)
+      ip.startsWith('172.16.') ||    // Private Class B
+      ip.startsWith('172.17.') ||
+      ip.startsWith('172.18.') ||
+      ip.startsWith('172.19.') ||
+      ip.startsWith('172.20.') ||
+      ip.startsWith('172.21.') ||
+      ip.startsWith('172.22.') ||
+      ip.startsWith('172.23.') ||
+      ip.startsWith('172.24.') ||
+      ip.startsWith('172.25.') ||
+      ip.startsWith('172.26.') ||
+      ip.startsWith('172.27.') ||
+      ip.startsWith('172.28.') ||
+      ip.startsWith('172.29.') ||
+      ip.startsWith('172.30.') ||
+      ip.startsWith('172.31.') ||
+      ip.startsWith('192.168.') ||   // Private Class C
+      ip === 'unknown'
+    );
   }
 
   private getClientIP(request: FastifyRequest): string {
