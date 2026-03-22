@@ -25,9 +25,9 @@ class SecurityService {
       enableRateLimitLogging: process.env.ENABLE_RATE_LIMIT_LOGGING === 'true',
       enableSecurityHeaders: process.env.ENABLE_SECURITY_HEADERS !== 'false',
       enableRequestValidation: process.env.ENABLE_REQUEST_VALIDATION !== 'false',
-      enableIPBlocking: process.env.ENABLE_IP_BLOCKING === 'true',
-      maxRequestSize: parseInt(process.env.MAX_REQUEST_SIZE || '10485760'), // 10MB
-      allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'],
+      enableIPBlocking: process.env.ENABLE_IP_BLOCKING !== 'false', // Default to true for better safety
+      maxRequestSize: parseInt(process.env.MAX_REQUEST_SIZE || '2097152'), // 2MB (prevents JSON-bomb CPU exhaustion)
+      allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'], // Removed HEAD since it's rarely used legitimately here
       blockedIPs: this.parseBlockedIPs()
     };
 
@@ -161,7 +161,7 @@ class SecurityService {
     this.suspiciousRequests.set(ip, record);
 
     // Block IP if too many suspicious requests
-    if (record.count > 100) {
+    if (record.count > 10) {
       this.blockedIPs.add(ip);
       logger.warn(`IP ${ip} blocked due to suspicious activity`);
 
