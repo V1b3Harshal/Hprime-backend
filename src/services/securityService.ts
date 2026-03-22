@@ -27,7 +27,7 @@ class SecurityService {
       enableRequestValidation: process.env.ENABLE_REQUEST_VALIDATION !== 'false',
       enableIPBlocking: process.env.ENABLE_IP_BLOCKING !== 'false', // Default to true for better safety
       maxRequestSize: parseInt(process.env.MAX_REQUEST_SIZE || '2097152'), // 2MB (prevents JSON-bomb CPU exhaustion)
-      allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'], // Removed HEAD since it's rarely used legitimately here
+      allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'], // HEAD required for monitoring services (BetterUptime, UptimeRobot)
       blockedIPs: this.parseBlockedIPs()
     };
 
