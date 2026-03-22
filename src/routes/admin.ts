@@ -763,6 +763,36 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
                     details: { title, body, type: type || 'info' },
                     ipAddress: request.ip
                 });
+
+                // PROFESSIONAL APPROACH: Securely emit real-time WebSocket fallback
+                // directly from our trusted backend Service Role key, bypassing FCM failures
+                // without trusting frontend P2P broadcasts.
+                try {
+                    const supabaseAdmin = getSupabaseServiceClient();
+                    const channel = supabaseAdmin.channel('global-notifications');
+                    
+                    // We execute this asynchronously so it doesn't block the API response
+                    channel.subscribe((status) => {
+                        if (status === 'SUBSCRIBED') {
+                            channel.send({
+                                type: 'broadcast',
+                                event: 'admin-broadcast',
+                                payload: { 
+                                    title, 
+                                    body, 
+                                    type: type || 'info', 
+                                    topic: userId ? 'single' : (topic || 'all_users'), 
+                                    userId: userId || null 
+                                }
+                            }).finally(() => {
+                                // Important: Clean up the connection so the Node server doesn't leak memory sockets
+                                supabaseAdmin.removeChannel(channel).catch(() => {});
+                            });
+                        }
+                    });
+                } catch (broadcastErr) {
+                    logger.warn(`Failed to execute backend fallback realtime broadcast: ${(broadcastErr as Error).message}`);
+                }
             }
 
             if (!result.success) {
