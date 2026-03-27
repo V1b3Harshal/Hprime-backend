@@ -31,6 +31,10 @@ const feedbackRoutes: FastifyPluginAsync = async (fastify) => {
                 userId = user?.id;
             }
 
+            if (!userId) {
+                return ResponseHandler.error(reply, 'Unauthorized: Must be logged in to submit feedback', 401);
+            }
+
             const { data, error } = await supabaseAdmin
                 .from('feedback')
                 .insert({

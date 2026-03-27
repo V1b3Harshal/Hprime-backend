@@ -4,6 +4,8 @@ import { posthogService } from '../config/posthog';
 import { createSafeErrorResponse, logErrorWithDetails } from '../utils/errorHandler';
 import { logger } from '../utils/logger';
 import { getFirebaseMessaging } from '../config/firebase';
+import { authMiddleware } from '../middleware/auth';
+
 
 const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
   // Register user device for push notifications
@@ -244,16 +246,70 @@ const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
         pagination: {
           total: count || 0,
           limit,
-          offset,
-          hasMore: (offset + sanitized.length) < (count || 0)
+          offset
         }
       };
     } catch (error) {
-      logErrorWithDetails(error, { context: 'Get public notifications' });
+      logErrorWithDetails(error, { context: 'Get unified notifications' });
       const safeError = createSafeErrorResponse(error);
       return reply.code(safeError.statusCode).send(safeError);
     }
   });
+
+  // ==========================================
+  // PRIVATE: Unified feed (Public + User Specific)
+  // Requires Authentication
+  // ==========================================
+  fastify.get('/me', async (request: FastifyRequest<{
+    Querystring: { limit?: string; offset?: string }
+  }>, reply) => {
+    try {
+      // Run auth inline to avoid websocket overload conflict
+      await authMiddleware(request, reply);
+      const { user } = request as any;
+      if (!user?.id) return reply.code(401).send({ error: 'Unauthorized' });
+
+      const { getSupabaseServiceClient: getAdmin } = await import('../config/supabase');
+      const supabaseAdmin = getAdmin();
+      const limit = Math.min(parseInt(request.query.limit || '20'), 50);
+      const offset = parseInt(request.query.offset || '0');
+
+      // Fetch unified feed: target_id = 'all_users' OR target_id = userId
+      const { data: logs, count, error } = await supabaseAdmin
+          .from('admin_audit_log')
+          .select('id, created_at, details, target_id', { count: 'exact' })
+          .eq('action', 'SEND_NOTIFICATION')
+          .or(`target_id.eq.all_users,target_id.eq.${user.id}`)
+          .order('created_at', { ascending: false })
+          .range(offset, offset + limit - 1);
+
+      if (error) throw error;
+
+      const sanitized = (logs || []).map(log => ({
+        id: log.id,
+        title: log.details?.title || log.details?.message?.slice(0, 60) || 'Notification',
+        body: log.details?.body || log.details?.message || '',
+        type: log.details?.type || (log.target_id === 'all_users' ? 'info' : 'personal'),
+        created_at: log.created_at,
+        is_personal: log.target_id !== 'all_users'
+      }));
+
+      return {
+        success: true,
+        data: sanitized,
+        pagination: {
+          total: count || 0,
+          limit,
+          offset
+        }
+      };
+    } catch (error) {
+      logErrorWithDetails(error, { context: 'Get unified notifications' });
+      const safeError = createSafeErrorResponse(error);
+      return reply.code(safeError.statusCode).send(safeError);
+    }
+  });
+
 };
 
 export default notificationsRoutes;

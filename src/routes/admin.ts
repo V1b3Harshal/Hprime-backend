@@ -815,6 +815,47 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
     });
 
     // ==========================================
+    // DELETE single notification from audit log
+    // ==========================================
+    fastify.delete('/notifications/:id', async (request: FastifyRequest<{
+        Params: { id: string }
+    }>, reply: FastifyReply) => {
+        const db = getDb();
+        try {
+            const { error } = await db
+                .from('admin_audit_log')
+                .delete()
+                .eq('id', request.params.id)
+                .eq('action', 'SEND_NOTIFICATION');
+            if (error) throw error;
+            return { success: true };
+        } catch (error) {
+            return reply.code(500).send({ error: 'Failed to delete notification' });
+        }
+    });
+
+    // ==========================================
+    // DELETE all notifications for a target
+    // ==========================================
+    fastify.delete('/notifications/all', async (request: FastifyRequest<{
+        Querystring: { target_id?: string }
+    }>, reply: FastifyReply) => {
+        const db = getDb();
+        try {
+            const targetId = request.query.target_id || 'all_users';
+            const { error } = await db
+                .from('admin_audit_log')
+                .delete()
+                .eq('action', 'SEND_NOTIFICATION')
+                .eq('target_id', targetId);
+            if (error) throw error;
+            return { success: true };
+        } catch (error) {
+            return reply.code(500).send({ error: 'Failed to delete all notifications' });
+        }
+    });
+
+    // ==========================================
     // ANALYTICS (NEW Phase 4)
     // ==========================================
 
