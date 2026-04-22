@@ -21,14 +21,8 @@ class LoginSessionService {
 
     async trackSession(userId: string, supabaseSessionId: string, deviceInfo: string, ipAddress: string, fingerprintHash?: string, ipIntel?: Record<string, unknown>) {
         try {
-            // STRICT SINGLE SESSION POLICY
-            // Before tracking this session, revoke ALL other sessions for this user.
-            // This ensures only the most recent session is active.
-            await this.getDb()
-                .from('login_sessions')
-                .update({ is_active: false })
-                .eq('user_id', userId)
-                .neq('supabase_session_id', supabaseSessionId);
+            // We no longer manually revoke other sessions here.
+            // Let Supabase handle session limits naturally.
 
             // 1. Check if this specific session ID is already tracked (Standard update)
             const { data: existingById } = await this.getDb()
@@ -127,16 +121,8 @@ class LoginSessionService {
 
         if (loginError) throw loginError;
 
-        // 2. Kill Active Watch Sessions (Concurrent Streams Flag)
-        // This ensures the "Security Intelligence" flag for concurrent streams is cleared
-        const { error: streamError } = await db
-            .from('user_sessions')
-            .delete()
-            .eq('user_id', userId);
-
-        if (streamError) {
-            logger.warn(`Failed to clear active streams for user ${userId}`, streamError);
-        }
+        // Note: We deliberately do NOT touch 'user_sessions' (watch history) here.
+        // Logging out should never kill an active stream.
 
         return true;
     }

@@ -48,16 +48,9 @@ export const authMiddleware = async (req: FastifyRequest, reply: FastifyReply) =
         const userAgent = req.headers['user-agent'] || 'Unknown Browser';
         const ip = req.ip || req.headers['x-forwarded-for'] || '127.0.0.1';
 
-        // Check if session is still active in our local tracking
-        const isSessionActive = await loginSessionService.isSessionValid(tokenHash);
-        if (!isSessionActive) {
-            logger.warn(`Revoked session access attempt: ${user.id} (${user.email})`);
-            return reply.code(401).send({
-                statusCode: 401,
-                error: 'Unauthorized',
-                message: 'Session revoked. Please log in again.'
-            });
-        }
+        // Note: We used to check our custom 'login_sessions' table here to see if the session 
+        // was marked inactive and return 401. This caused sync issues. 
+        // We now rely natively on Supabase's token validation (above).
 
         const fingerprintHash = (req.headers['x-fingerprint'] as string) || undefined;
 
@@ -75,22 +68,8 @@ export const authMiddleware = async (req: FastifyRequest, reply: FastifyReply) =
                         'high'
                     ).catch(() => {});
 
-                    // Check admin policy for device mismatch
-                    const { data: mismatchSetting } = await supabase
-                        .from('system_settings')
-                        .select('value')
-                        .eq('key', 'device_mismatch_mode')
-                        .single();
-
-                    if (mismatchSetting?.value === 'hard') {
-                        logger.warn(`Hard-blocking device mismatch for user: ${user.id}`);
-                        return reply.code(403).send({
-                            statusCode: 403,
-                            error: 'Forbidden',
-                            message: 'Session rejected: device fingerprint mismatch',
-                            code: 'DEVICE_MISMATCH'
-                        });
-                    }
+                    // We only log the mismatch. We no longer perform a "hard block" here 
+                    // to prevent locking out legitimate users who changed browsers or cleared cookies.
                 }
             } catch { /* ignore non-critical errors so we don't lock out users on DB failure */ }
         }
@@ -118,52 +97,10 @@ export const authMiddleware = async (req: FastifyRequest, reply: FastifyReply) =
             });
         }
 
-        // 3. [CRITICAL] Check if user is banned
-        // AND Check for Maintenance Mode
-        const { data: profile } = await supabase
-            .from('user_profiles')
-            .select('banned, ban_reason')
-            .eq('user_id', user.id)
-            .single();
+        // Note: Ban check and maintenance mode check are handled globally 
+        // by the onRequest hook in app.ts. No need to duplicate them here.
 
-        if (profile?.banned) {
-            logger.warn(`Banned user access attempt: ${user.id} (${user.email})`);
-            return reply.code(403).send({
-                statusCode: 403,
-                error: 'Forbidden',
-                message: profile.ban_reason || 'Your account has been banned.',
-                code: 'ACCOUNT_BANNED'
-            });
-        }
-
-        // Check Maintenance Mode
-        // We do this AFTER ban check to ensure banned users are always rejected first
-        try {
-            const { data: maintenanceSetting } = await supabase
-                .from('system_settings')
-                .select('value')
-                .eq('key', 'maintenance_mode')
-                .single();
-
-            if (maintenanceSetting?.value?.enabled) {
-                // Check if user is admin
-                const role = user.user_metadata?.role || user.app_metadata?.role;
-                if (role !== 'admin') {
-                    logger.warn(`Maintenance mode rejection for user: ${user.id}`);
-                    return reply.code(503).send({
-                        statusCode: 503,
-                        error: 'Service Unavailable',
-                        message: maintenanceSetting.value.message || 'System is under maintenance',
-                        code: 'MAINTENANCE_MODE'
-                    });
-                }
-            }
-        } catch (maintError) {
-            // Fail open or closed? detailed logs but allow pass to avoid total lockout if DB glitch
-            logger.error('Failed to check maintenance mode in auth middleware', maintError);
-        }
-
-        // 4. Attach user to request for use in routes
+        // 3. Attach user to request for use in routes
         ((req as unknown) as Record<string, unknown>).user = user;
 
     } catch (err) {

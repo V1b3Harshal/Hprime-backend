@@ -219,39 +219,39 @@ export class App {
             reply.header('X-XSS-Protection', '1; mode=block');
             reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
 
-            // 3. Maintenance Mode Check
+            // 3. Fast Admin Check (JWT decode, no DB hit)
+            let isAdmin = false;
+            const authHeader = request.headers.authorization;
+            if (authHeader && authHeader.startsWith('Bearer ')) {
+                try {
+                    const token = authHeader.split(' ')[1];
+                    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
+                    isAdmin = payload?.user_metadata?.role === 'admin' || payload?.app_metadata?.role === 'admin';
+                } catch (e) {
+                    // ignore decode errors
+                }
+            }
+
+            // 4. Maintenance Mode Check
             if (!isBypass) {
                 try {
                     const client = getSupabase();
-                    if (!client) return; // Skip if db not ready
+                    if (client) {
+                        // Refresh cache if older than 1 second
+                        if (!maintenanceCache || Date.now() - maintenanceCache.timestamp > 1000) {
+                            const { data: settings } = await client
+                                .from('system_settings')
+                                .select('value')
+                                .eq('key', 'maintenance_mode')
+                                .single();
 
-                    // Refresh cache if older than 1 second (effectively instant)
-                    // The user wants "instant" feel, 5s is too long
-                    if (!maintenanceCache || Date.now() - maintenanceCache.timestamp > 1000) {
-                        const { data: settings } = await client
-                            .from('system_settings')
-                            .select('value')
-                            .eq('key', 'maintenance_mode')
-                            .single();
-
-                        maintenanceCache = {
-                            enabled: settings?.value?.enabled === true,
-                            timestamp: Date.now()
-                        };
-                    }
-
-                    if (maintenanceCache.enabled) {
-                        // Check if user is admin
-                        const authHeader = request.headers.authorization;
-                        let isAdmin = false;
-
-                        if (authHeader) {
-                            const token = authHeader.replace('Bearer ', '');
-                            const { data: { user } } = await client.auth.getUser(token);
-                            isAdmin = user?.user_metadata?.role === 'admin' || user?.app_metadata?.role === 'admin';
+                            maintenanceCache = {
+                                enabled: settings?.value?.enabled === true,
+                                timestamp: Date.now()
+                            };
                         }
 
-                        if (!isAdmin) {
+                        if (maintenanceCache.enabled && !isAdmin) {
                             return reply.code(503).send({
                                 success: false,
                                 error: {
@@ -267,7 +267,7 @@ export class App {
                 }
             }
 
-            // 4. Validate request
+            // 5. Validate request
             const validation = securityService.validateRequest(request);
             if (!validation.valid) {
                 securityService.logSecurityEvent('invalid_request', {
@@ -283,8 +283,8 @@ export class App {
                 });
             }
 
-            // 5. Check IP security
-            const ipCheck = securityService.checkIPSecurity(request);
+            // 6. Check IP security
+            const ipCheck = securityService.checkIPSecurity(request, isAdmin);
             if (!ipCheck.allowed) {
                 securityService.logSecurityEvent('ip_blocked', {
                     reason: ipCheck.reason,

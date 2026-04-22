@@ -18,7 +18,7 @@ class SecurityService {
   private static instance: SecurityService;
   private config: SecurityConfig;
   private suspiciousRequests: Map<string, { count: number; lastSeen: number }> = new Map();
-  private blockedIPs: Set<string> = new Set();
+  private blockedIPs: Map<string, number> = new Map();
 
   private constructor() {
     this.config = {
@@ -115,24 +115,29 @@ class SecurityService {
   }
 
   // IP-based security
-  checkIPSecurity(request: FastifyRequest): { allowed: boolean; reason?: string } {
+  checkIPSecurity(request: FastifyRequest, isAdmin: boolean = false): { allowed: boolean; reason?: string } {
     const clientIP = this.getClientIP(request);
 
     // Skip IP blocking for localhost and internal/private network IPs
     // CRITICAL: Render's load balancer uses 10.x.x.x IPs for health checks.
     // If we block these, Render thinks the server is dead and kills it (SIGTERM).
-    if (this.isInternalIP(clientIP)) {
+    if (this.isInternalIP(clientIP) || isAdmin) {
       return { allowed: true };
     }
 
-    // Check if IP is blocked
+    // Check if IP is blocked dynamically with TTL
     if (this.blockedIPs.has(clientIP)) {
-      return { allowed: false, reason: 'IP blocked' };
+      const blockedUntil = this.blockedIPs.get(clientIP)!;
+      if (Date.now() > blockedUntil) {
+        this.blockedIPs.delete(clientIP); // TTL expired
+      } else {
+        return { allowed: false, reason: 'IP blocked' };
+      }
     }
 
-    // Check blocked IPs from config
+    // Check blocked IPs from config (permanent)
     if (this.config.blockedIPs.includes(clientIP)) {
-      this.blockedIPs.add(clientIP);
+      this.blockedIPs.set(clientIP, Infinity);
       return { allowed: false, reason: 'IP blocked by configuration' };
     }
 
@@ -194,8 +199,9 @@ class SecurityService {
     this.suspiciousRequests.set(ip, record);
 
     // Block IP if too many suspicious requests
-    if (record.count > 10) {
-      this.blockedIPs.add(ip);
+    // Raised threshold from 10 to 100 to avoid false positives for normal browsing
+    if (record.count > 100) {
+      this.blockedIPs.set(ip, now + 15 * 60 * 1000); // 15 mins TTL
       logger.warn(`IP ${ip} blocked due to suspicious activity`);
 
       // Track in PostHog

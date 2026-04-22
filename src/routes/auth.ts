@@ -52,18 +52,45 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         return ResponseHandler.error(reply, "Security verification failed. Please try again.", 403, "CAPTCHA_FAILED");
       }
 
-      // 1. User Existence Check (Distinguish 404 vs 401)
+      // 1. User Existence & Ban Check
+      let userProfile = null;
       try {
         const { data: profile } = await getSupabaseServiceClient()
           .from('user_profiles')
-          .select('user_id')
+          .select('user_id, banned, ban_reason, display_name')
           .eq('email', email)
           .maybeSingle();
 
-        const userExists = !!profile;
+        userProfile = profile;
 
-        if (!userExists) {
+        if (!profile) {
           return ResponseHandler.error(reply, 'Account does not exist. Please sign up first.', 404, 'NOT_FOUND');
+        }
+
+        if (profile.banned) {
+          // Track banned login attempts for cooldown (3 per hour for banned accounts)
+          const banAttemptKey = `banned_attempt:${email.toLowerCase()}`;
+          const { success: canAttempt } = await userRateLimitService.checkLimit(
+            banAttemptKey, 3, '1 h', 'banned_login'
+          );
+
+          if (!canAttempt) {
+            logger.warn(`Banned user ${email} exceeded login attempts - cooldown active`);
+            return ResponseHandler.error(
+              reply,
+              'Too many attempts. Please wait 15 minutes before trying again.',
+              429,
+              'BANNED_COOLDOWN'
+            );
+          }
+
+          logger.warn(`Banned user attempted login: ${email}`);
+          return ResponseHandler.error(
+            reply,
+            profile.ban_reason || 'Your account has been banned. Contact support for assistance.',
+            403,
+            'ACCOUNT_BANNED'
+          );
         }
       } catch (adminError) {
         logger.warn('Admin check failed during login:', adminError);
@@ -80,68 +107,14 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         return ResponseHandler.error(reply, error.message, error.status || 401, 'AUTH_ERROR');
       }
 
-      // 3. STRICT SINGLE SESSION (Auto-Kick)
-      // User requested "Instant" behavior without asking permission.
-      // We revoke ALL existing sessions for this user before issuing the new one.
-      // This ensures "Last Login Wins".
-      const activeSessions = await loginSessionService.getActiveSessions(data.user.id);
-      if (activeSessions.length > 0) {
-        await loginSessionService.revokeAllSessions(data.user.id);
-        logger.info(`Auto-revoked ${activeSessions.length} sessions for user ${data.user.id} (Last Login Wins)`);
-      }
-
-      // STRICT VERIFICATION CHECK
+      // 3. STRICT VERIFICATION CHECK
       if (!data.user?.email_confirmed_at) {
         logger.warn(`Login blocked for unverified email: ${email}`);
         return ResponseHandler.error(reply, "Email not confirmed. Please check your inbox.", 401, 'EMAIL_NOT_VERIFIED');
       }
 
-      // CHECK IF USER IS BANNED
-      const { data: profile } = await supabase
-        .from('user_profiles')
-        .select('banned, ban_reason, display_name')
-        .eq('user_id', data.user.id)
-        .single();
-
-      if (profile?.banned) {
-        // Track banned login attempts for cooldown (3 per hour for banned accounts)
-        const banAttemptKey = `banned_attempt:${email.toLowerCase()}`;
-        const { success: canAttempt } = await userRateLimitService.checkLimit(
-          banAttemptKey, 3, '1 h', 'banned_login'
-        );
-
-        if (!canAttempt) {
-          logger.warn(`Banned user ${email} exceeded login attempts - cooldown active`);
-          return ResponseHandler.error(
-            reply,
-            'Too many attempts. Please wait 15 minutes before trying again.',
-            429,
-            'BANNED_COOLDOWN'
-          );
-        }
-
-        logger.warn(`Banned user attempted login: ${email}`);
-        // Sign out to clear any session
-        await supabase.auth.signOut();
-        if (profile.banned) {
-          return ResponseHandler.error(
-            reply,
-            profile.ban_reason || 'Your account has been banned. Contact support for assistance.',
-            403,
-            'ACCOUNT_BANNED'
-          );
-        }
-      }
-
       // Check if profile needs onboarding (no display_name set)
-      const needsOnboarding = !profile?.display_name || profile.display_name === email.split('@')[0];
-
-      // Ensure session tracking is explicitly called with fingerprint right after login if needed
-      // (Auth middleware normally handles this, but since login responds with token immediately,
-      // subsequent requests use standard auth middleware. If we want immediate fingerprint linking without 
-      // waiting for the next request, we can fire a background track now if we had the resulting session ID
-      // but Supabase signIn doesn't easily expose the raw session ID here until the user makes an authenticated request.)
-      // It's covered by the middleware on their first protected API call.
+      const needsOnboarding = !userProfile?.display_name || userProfile.display_name === email.split('@')[0];
 
       return ResponseHandler.success(reply, {
         ...data,
