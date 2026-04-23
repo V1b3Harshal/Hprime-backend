@@ -591,8 +591,15 @@ const userRoutes: FastifyPluginAsync = async (f) => {
       // Expect table to exist (user should have run migration or we lazy create)
       await db.from('user_activity').upsert(payload);
 
-      // 2. Log History (Append to Log)
-      await userActivityService.logActivity(user.id, path || 'unknown', action || 'unknown', enrichedMetadata);
+      // 2. Log History (Append to Log) - Only for significant events
+      // Prevent spamming the activity_logs table with minute-by-minute heartbeats
+      const isHeartbeat = action?.startsWith('Browsing') || action?.startsWith('Watching') || action === 'Managing Console';
+      
+      // If it has custom trace actions like "Search Performed", we log it. But ignore generic page views.
+      const metadataAny = request.body.metadata as Record<string, any> | undefined;
+      if (!isHeartbeat || metadataAny?.explicit) {
+          await userActivityService.logActivity(user.id, path || 'unknown', action || 'unknown', enrichedMetadata);
+      }
 
       return { success: true };
     } catch (error) {
