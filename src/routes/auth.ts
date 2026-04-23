@@ -13,7 +13,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
   // Register Schema
   const registerSchema = {
     body: z.object({
-      email: z.email(),
+      email: z.string().email().transform(str => str.toLowerCase()),
       password: z.string().min(6),
       displayName: z.string().min(2).optional(),
       turnstileToken: z.string().optional()
@@ -40,7 +40,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
 
     try {
       const { email, password, turnstileToken } = z.object({
-        email: z.email(),
+        email: z.string().email().transform(str => str.toLowerCase()),
         password: z.string().min(1),
         turnstileToken: z.string().optional()
       }).parse(request.body);
@@ -197,7 +197,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       // Create user_profiles record for the new user
       if (data.user) {
         try {
-          await getSupabaseServiceClient().from('user_profiles').insert({
+          const { error: insertError } = await getSupabaseServiceClient().from('user_profiles').insert({
             user_id: data.user.id,
             email: email, // Store email for admin panel
             display_name: displayName || null, // null triggers onboarding
@@ -205,7 +205,12 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
             watch_preferences: {},
             banned: false
           });
-          logger.info(`Created user_profile for ${data.user.id}`);
+          
+          if (insertError) {
+              logger.warn(`Supabase insert error for user_profile ${data.user.id}:`, insertError);
+          } else {
+              logger.info(`Created user_profile for ${data.user.id}`);
+          }
         } catch (profileError) {
           logger.warn(`Failed to create user_profile for ${data.user.id}:`, profileError);
           // Don't fail registration if profile creation fails
@@ -242,7 +247,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     // 2. Validate Email
-    const { email, turnstileToken } = z.object({ email: z.email(), turnstileToken: z.string().optional() }).parse(request.body);
+    const { email, turnstileToken } = z.object({ email: z.string().email().transform(str => str.toLowerCase()), turnstileToken: z.string().optional() }).parse(request.body);
 
     // Verify Turnstile Token
     const isValidToken = await verifyTurnstile(turnstileToken);

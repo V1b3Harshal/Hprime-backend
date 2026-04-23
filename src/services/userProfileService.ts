@@ -157,11 +157,16 @@ class UserProfileService {
       };
 
       if (data.displayName && data.displayName !== currentProfile.displayName) {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const { getRedisClient } = require('../config/redis');
-        const redis = getRedisClient();
-        const cooldownKey = `name_change_cooldown:${userId}`;
-        const isOnCooldown = await redis.get(cooldownKey);
+        let isOnCooldown = false;
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { getRedisClient } = require('../config/redis');
+          const redis = getRedisClient();
+          const cooldownKey = `name_change_cooldown:${userId}`;
+          isOnCooldown = await redis.get(cooldownKey);
+        } catch (error) {
+          logger.warn('Redis unavailable or errored for cooldown check, bypassing.', { error });
+        }
 
         if (isOnCooldown) {
           throw new Error('RATE_LIMIT: You can only change your name once every 14 days.');
@@ -205,14 +210,16 @@ class UserProfileService {
 
       // If name was changed successfully, set the 14-day cooldown
       if (data.displayName && data.displayName !== currentProfile.displayName) {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        const { getRedisClient } = require('../config/redis');
-        const redis = getRedisClient();
-        const cooldownKey = `name_change_cooldown:${userId}`;
-        // 14 days in seconds: 14 * 24 * 60 * 60 = 1209600
-        await redis.set(cooldownKey, '1', 'EX', 1209600).catch((err: Error) => {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { getRedisClient } = require('../config/redis');
+          const redis = getRedisClient();
+          const cooldownKey = `name_change_cooldown:${userId}`;
+          // 14 days in seconds: 14 * 24 * 60 * 60 = 1209600
+          await redis.set(cooldownKey, '1', 'EX', 1209600);
+        } catch (err: any) {
           logger.error('Failed to set name change cooldown Redis key', { userId, err });
-        });
+        }
       }
 
       // Track profile update
