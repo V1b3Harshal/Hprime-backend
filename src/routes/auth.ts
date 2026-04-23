@@ -197,7 +197,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       // Create user_profiles record for the new user
       if (data.user) {
         try {
-          await supabase.from('user_profiles').insert({
+          await getSupabaseServiceClient().from('user_profiles').insert({
             user_id: data.user.id,
             email: email, // Store email for admin panel
             display_name: displayName || null, // null triggers onboarding
