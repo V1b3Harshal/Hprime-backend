@@ -467,7 +467,8 @@ class UserProfileService {
         .webp({ quality: 80 })
         .toBuffer();
 
-      const optimizedFileName = fileName.replace(/\.[^/.]+$/, "") + ".webp";
+      const safeFileName = fileName || `avatar_${Date.now()}`;
+      const optimizedFileName = safeFileName.replace(/\.[^/.]+$/, "") + ".webp";
 
       // 3. Upload to ImageKit
       const imageUrl = await imageKitService.uploadImage(optimizedBuffer, optimizedFileName, '/user_avatars');

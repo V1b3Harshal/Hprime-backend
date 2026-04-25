@@ -53,6 +53,7 @@ export class App {
         this.fastify = Fastify({
             logger: true,
             trustProxy: true, // CRITICAL: Essential for Render/Cloudflare to pass real IPs, otherwise Rate Limits ban EVERYONE
+            bodyLimit: 10 * 1024 * 1024, // 10MB limit for multipart uploads
             routerOptions: {
                 ignoreTrailingSlash: true
             }
