@@ -528,6 +528,10 @@ const userRoutes: FastifyPluginAsync = async (f) => {
         return ResponseHandler.error(reply, 'No file uploaded', 400, 'VALIDATION_ERROR');
       }
 
+      if (!data.mimetype.startsWith('image/')) {
+        return ResponseHandler.error(reply, 'Only image files are allowed', 400, 'VALIDATION_ERROR');
+      }
+
       const buffer = await data.toBuffer();
       const imageUrl = await userProfileService.updateAvatar(user.id, buffer, data.filename);
 
