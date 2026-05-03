@@ -555,6 +555,38 @@ const userRoutes: FastifyPluginAsync = async (f) => {
     }
   });
 
+  const DeviceTokenSchema = Type.Object({
+    fcmToken: Type.String(),
+    platform: Type.Optional(Type.String())
+  });
+  type DeviceTokenType = { Body: Static<typeof DeviceTokenSchema> };
+
+  // Register device token for push notifications
+  fastify.post<DeviceTokenType>('/device-token', {
+    schema: { body: DeviceTokenSchema }
+  }, async (request, reply) => {
+    try {
+      const { user } = request as unknown as AuthProps;
+      const { fcmToken, platform } = request.body;
+
+      const { error } = await getDb()
+        .from('device_tokens')
+        .upsert({
+          user_id: user.id,
+          fcm_token: fcmToken,
+          platform: platform || 'android',
+          is_active: true,
+          updated_at: new Date().toISOString()
+        }, { onConflict: 'user_id,fcm_token' });
+
+      if (error) throw error;
+      return { success: true };
+    } catch (error) {
+      logErrorWithDetails(error, { context: 'Register Device Token' });
+      return reply.code(500).send({ error: 'Failed to register token' });
+    }
+  });
+
 
   // =====================
   // USER ACTIVITY (HEARTBEAT)

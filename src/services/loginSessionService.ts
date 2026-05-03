@@ -9,6 +9,7 @@ export interface LoginSession {
     supabase_session_id: string;
     device_info: string;
     ip_address: string;
+    platform: string;
     last_seen: Date;
     is_active: boolean;
     created_at: Date;
@@ -19,7 +20,7 @@ class LoginSessionService {
         return getDb();
     }
 
-    async trackSession(userId: string, supabaseSessionId: string, deviceInfo: string, ipAddress: string, fingerprintHash?: string, ipIntel?: Record<string, unknown>) {
+    async trackSession(userId: string, supabaseSessionId: string, deviceInfo: string, ipAddress: string, fingerprintHash?: string, ipIntel?: Record<string, unknown>, platform: string = 'web') {
         try {
             // We no longer manually revoke other sessions here.
             // Let Supabase handle session limits naturally.
@@ -55,6 +56,7 @@ class LoginSessionService {
                     supabase_session_id: supabaseSessionId,
                     device_info: deviceInfo || 'Unknown Device',
                     ip_address: ipAddress || 'Unknown IP',
+                    platform: platform,
                     last_seen: new Date().toISOString(),
                     is_active: true,
                     ...(fingerprintHash ? { fingerprint_hash: fingerprintHash } : {}),

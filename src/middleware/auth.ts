@@ -74,12 +74,14 @@ export const authMiddleware = async (req: FastifyRequest, reply: FastifyReply) =
             } catch { /* ignore non-critical errors so we don't lock out users on DB failure */ }
         }
 
+        const platform = (req.headers['x-app-platform'] as string) || 'web';
+
         // Fire-and-forget: don't block the request for IP intel
         ipIntelService.getIpIntel(ip as string).then(intel => {
-            loginSessionService.trackSession(user.id, tokenHash, userAgent, ip as string, fingerprintHash, intel as unknown as Record<string, unknown>);
+            loginSessionService.trackSession(user.id, tokenHash, userAgent, ip as string, fingerprintHash, intel as unknown as Record<string, unknown>, platform);
         }).catch(() => {
             // Fallback: track without intel
-            loginSessionService.trackSession(user.id, tokenHash, userAgent, ip as string, fingerprintHash);
+            loginSessionService.trackSession(user.id, tokenHash, userAgent, ip as string, fingerprintHash, undefined, platform);
         });
 
         // Store session identifier for later revoke actions

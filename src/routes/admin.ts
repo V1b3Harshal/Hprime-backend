@@ -115,6 +115,24 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
                 query = query.in('user_id', Array.from(activeUserIds));
             }
 
+            if (filter === 'android' || filter === 'ios' || filter === 'web') {
+                const { data: platformSessions } = await db
+                    .from('login_sessions')
+                    .select('user_id')
+                    .eq('platform', filter);
+                const platformUserIds = new Set(platformSessions?.map(s => s.user_id) || []);
+                if (platformUserIds.size === 0) {
+                    return {
+                        success: true,
+                        data: {
+                            users: [],
+                            pagination: { page, limit, total: 0, totalPages: 0 }
+                        }
+                    };
+                }
+                query = query.in('user_id', Array.from(platformUserIds));
+            }
+
             const { data, error, count } = await query
                 .order('created_at', { ascending: false })
                 .range(offset, offset + limit - 1);
@@ -291,7 +309,7 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
     // Update system settings (Maintenance Mode, etc.)
     fastify.put('/settings', async (request: FastifyRequest, reply: FastifyReply) => {
         const updateSchema = z.object({
-            key: z.enum(['maintenance_mode', 'global_marquee', 'ai_search_limits']),
+            key: z.enum(['maintenance_mode', 'global_marquee', 'ai_search_limits', 'mobile_providers', 'mobile_version', 'mobile_worker_url']),
             value: z.unknown()
         });
 
@@ -734,13 +752,30 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
             let result;
 
             if (userId) {
-                // Send to specific user - fetch their FCM tokens from login_sessions
-                const userTopic = `user_${userId}`;
-                result = await firebaseService.sendNotificationToTopic(userTopic, {
-                    title,
-                    body,
-                    data: { type: type || 'info' }
-                });
+                // Send to specific user - fetch their FCM tokens from device_tokens
+                const db = getDb();
+                const { data: tokens } = await db
+                    .from('device_tokens')
+                    .select('fcm_token')
+                    .eq('user_id', userId)
+                    .eq('is_active', true);
+
+                if (tokens && tokens.length > 0) {
+                    const fcmTokens = tokens.map(t => t.fcm_token);
+                    result = await firebaseService.sendNotificationToDevices(fcmTokens, {
+                        title,
+                        body,
+                        data: { type: type || 'info' }
+                    });
+                } else {
+                    // Fallback to topic
+                    const userTopic = `user_${userId}`;
+                    result = await firebaseService.sendNotificationToTopic(userTopic, {
+                        title,
+                        body,
+                        data: { type: type || 'info' }
+                    });
+                }
             } else {
                 // Send to topic (default: all_users)
                 result = await firebaseService.sendNotificationToTopic(topic || 'all_users', {

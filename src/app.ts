@@ -531,14 +531,45 @@ export class App {
 
         // API configuration endpoint
         this.fastify.get('/api/config', async (_request: FastifyRequest, reply: FastifyReply) => {
-            return reply.send({
-                websocketUrl: process.env.WEBSOCKET_URL,
-                apiBaseUrl: process.env.RAILWAY_PUBLIC_DOMAIN || `localhost:3000`,
-                features: {
-                    providers: true
-                },
-                timestamp: new Date().toISOString()
-            });
+            try {
+                const client = getSupabase();
+                const mobileKeys = [
+                    'maintenance_mode', 'global_marquee',
+                    'mobile_providers', 'mobile_version', 'mobile_worker_url'
+                ];
+
+                let configMap: Record<string, unknown> = {};
+                if (client) {
+                    const { data } = await client
+                        .from('system_settings')
+                        .select('key, value')
+                        .in('key', mobileKeys);
+                    if (data) {
+                        configMap = Object.fromEntries(data.map(s => [s.key, s.value]));
+                    }
+                }
+
+                return reply.send({
+                    maintenance: configMap.maintenance_mode ?? { enabled: false },
+                    marquee: configMap.global_marquee ?? { enabled: false },
+                    providers: configMap.mobile_providers ?? {},
+                    version: configMap.mobile_version ?? { min: '1.0.0', latest: '1.0.0' },
+                    workerUrl: configMap.mobile_worker_url ?? 'https://embed-proxy.v1b3-content.workers.dev',
+                    apiBaseUrl: process.env.RAILWAY_PUBLIC_DOMAIN || 'localhost:3000',
+                    websocketUrl: process.env.WEBSOCKET_URL,
+                    timestamp: new Date().toISOString()
+                });
+            } catch (err) {
+                logger.error('Config endpoint error:', err);
+                return reply.send({
+                    maintenance: { enabled: false },
+                    providers: {},
+                    version: { min: '1.0.0' },
+                    workerUrl: 'https://embed-proxy.v1b3-content.workers.dev',
+                    apiBaseUrl: process.env.RAILWAY_PUBLIC_DOMAIN || 'localhost:3000',
+                    timestamp: new Date().toISOString()
+                });
+            }
         });
 
         this.fastify.get('/', async () => {
