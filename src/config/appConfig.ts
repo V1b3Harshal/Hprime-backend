@@ -43,6 +43,8 @@ export const getAppConfig = (): AppConfig => {
     'http://127.0.0.1:3002',
     'https://www.hprime.xyz',
     'https://hprime.xyz',
+    'exp://',
+    'hprime://',
     env.FRONTEND_URL
   ].filter(Boolean) as string[];
 
@@ -53,7 +55,7 @@ export const getAppConfig = (): AppConfig => {
       origin: corsOrigin,
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'x-internal-key', 'x-csrf-token', 'x-fingerprint'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'x-internal-key', 'x-csrf-token', 'x-fingerprint', 'x-app-platform'],
     },
     security: {
       helmet: {

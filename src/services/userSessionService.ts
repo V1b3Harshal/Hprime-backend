@@ -144,9 +144,27 @@ class UserSessionService {
    */
   async endSession(sessionId: string, finalProgress?: number, totalDuration?: number): Promise<UserSession> {
     try {
+      const sessionToUpdate = await this.getSession(sessionId);
+      if (!sessionToUpdate) {
+        throw new Error('Session not found');
+      }
+
       const completionPercentage = totalDuration && finalProgress
         ? (finalProgress / totalDuration) * 100
         : 0;
+
+      if (!sessionToUpdate.isActive) {
+        return sessionToUpdate; // Already ended, prevent duplicate DB operations that cause Postgres coercion errors
+      }
+
+      // Delete any existing inactive session for this user and content to prevent unique constraint violation
+      // on (user_id, content_id, is_active) when we update this session to is_active = false
+      await this.getDb()
+        .from('user_sessions')
+        .delete()
+        .eq('user_id', sessionToUpdate.userId)
+        .eq('content_id', sessionToUpdate.contentId)
+        .eq('is_active', false);
 
       const { data: session, error } = await this.getDb()
         .from('user_sessions')

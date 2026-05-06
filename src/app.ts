@@ -555,7 +555,7 @@ export class App {
                     providers: configMap.mobile_providers ?? {},
                     version: configMap.mobile_version ?? { min: '1.0.0', latest: '1.0.0' },
                     workerUrl: configMap.mobile_worker_url ?? 'https://embed-proxy.v1b3-content.workers.dev',
-                    apiBaseUrl: process.env.RAILWAY_PUBLIC_DOMAIN || 'localhost:3000',
+                    apiBaseUrl: process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER_EXTERNAL_URL || 'https://hprime-backend.onrender.com',
                     websocketUrl: process.env.WEBSOCKET_URL,
                     timestamp: new Date().toISOString()
                 });
@@ -566,7 +566,7 @@ export class App {
                     providers: {},
                     version: { min: '1.0.0' },
                     workerUrl: 'https://embed-proxy.v1b3-content.workers.dev',
-                    apiBaseUrl: process.env.RAILWAY_PUBLIC_DOMAIN || 'localhost:3000',
+                    apiBaseUrl: process.env.RAILWAY_PUBLIC_DOMAIN || process.env.RENDER_EXTERNAL_URL || 'https://hprime-backend.onrender.com',
                     timestamp: new Date().toISOString()
                 });
             }
