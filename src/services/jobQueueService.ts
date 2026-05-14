@@ -31,6 +31,9 @@ class JobQueueService {
   private redisClient: Redis | null = null;
   private processingInterval: NodeJS.Timeout | null = null;
   private jobProcessors: Map<string, (job: QueuedJob) => Promise<JobResult>> = new Map();
+  private isBackingOff = false;
+  private backoffTime = 0;
+  private lastLimitErrorTime = 0;
 
   /**
    * Initialize the job queue service
@@ -83,13 +86,45 @@ class JobQueueService {
   private startProcessing(): void {
     this.processingInterval = setInterval(async () => {
       try {
+        // Check if we are in backoff period
+        if (this.isBackingOff && Date.now() < this.backoffTime) {
+          return;
+        }
+        
+        if (this.isBackingOff) {
+          this.isBackingOff = false;
+          logger.info('Attempting to resume job processing after backoff');
+        }
+
         await this.processPendingJobs();
       } catch (error) {
-        logger.error('Error processing jobs:', error);
-      }
-    }, 5000); // Process every 5 seconds
+        // Only log once per minute to avoid spamming if it's a persistent error
+        const now = Date.now();
+        if (now - this.lastLimitErrorTime > 60000) {
+          logger.error('Error processing jobs:', error);
+          this.lastLimitErrorTime = now;
+        }
 
-    logger.info('Job processing started');
+        // Detect Upstash limit error
+        if (error instanceof Error && error.message.includes('max requests limit exceeded')) {
+          this.handleRateLimitError();
+        }
+      }
+    }, 30000); // Process every 30 seconds (reduced from 5s)
+
+    logger.info('Job processing started (30s interval)');
+  }
+
+  /**
+   * Handle Upstash rate limit error with backoff
+   */
+  private handleRateLimitError(): void {
+    this.isBackingOff = true;
+    // Backoff for 5 minutes initially, up to 1 hour if it persists
+    const waitTime = 5 * 60 * 1000; 
+    this.backoffTime = Date.now() + waitTime;
+    
+    logger.warn(`Redis request limit exceeded. Backing off job processing for 5 minutes until ${new Date(this.backoffTime).toLocaleTimeString()}`);
   }
 
   /**
@@ -152,8 +187,14 @@ class JobQueueService {
 
     for (const queueName of queues) {
       try {
+        // If we hit a limit in one queue, don't try the others immediately
+        if (this.isBackingOff) break;
         await this.processQueue(queueName);
       } catch (error) {
+        if (error instanceof Error && error.message.includes('max requests limit exceeded')) {
+          this.handleRateLimitError();
+          break;
+        }
         logger.error(`Error processing queue ${queueName}:`, error);
       }
     }

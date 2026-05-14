@@ -233,7 +233,12 @@ class WatchHistoryService {
   /**
    * Toggle favorite status
    */
-  async toggleFavorite(userId: string, contentId: string, contentType: 'movie' | 'tv'): Promise<WatchHistoryEntry> {
+  async toggleFavorite(
+    userId: string,
+    contentId: string,
+    contentType: 'movie' | 'tv',
+    meta?: { title?: string; posterPath?: string },
+  ): Promise<WatchHistoryEntry> {
     try {
       // Check if entry exists
       const { data: existing } = await this.getDb()
@@ -243,12 +248,29 @@ class WatchHistoryService {
         .eq('content_id', contentId)
         .single();
 
+      let entry: WatchHistoryEntry;
+      let newFavState: boolean;
+
       if (existing) {
-        // Toggle favorite
+        newFavState = !existing.favorite;
+
+        if (newFavState) {
+          const { count, error: countErr } = await this.getDb()
+            .from('watch_history')
+            .select('*', { count: 'exact', head: true })
+            .eq('user_id', userId)
+            .eq('favorite', true);
+            
+          if (countErr) throw new Error(`Failed to check limits: ${countErr.message}`);
+          if ((count ?? 0) >= 100) {
+            throw new Error('FAVORITES_LIMIT: You have reached the maximum limit of 100 favorites.');
+          }
+        }
+
         const { data: updated, error } = await this.getDb()
           .from('watch_history')
           .update({
-            favorite: !existing.favorite,
+            favorite: newFavState,
             updated_at: new Date().toISOString()
           })
           .eq('id', existing.id)
@@ -259,16 +281,27 @@ class WatchHistoryService {
           throw new Error(`Failed to toggle favorite: ${error.message}`);
         }
 
-        // Track favorite toggle
         posthogService.track('favorite_toggled', {
           contentId,
           contentType,
-          isFavorite: !existing.favorite
+          isFavorite: newFavState
         }, userId);
 
-        return this.mapDbToEntry(updated);
+        entry = this.mapDbToEntry(updated);
       } else {
-        // Create new entry with favorite=true
+        newFavState = true;
+
+        const { count, error: countErr } = await this.getDb()
+          .from('watch_history')
+          .select('*', { count: 'exact', head: true })
+          .eq('user_id', userId)
+          .eq('favorite', true);
+          
+        if (countErr) throw new Error(`Failed to check limits: ${countErr.message}`);
+        if ((count ?? 0) >= 100) {
+          throw new Error('FAVORITES_LIMIT: You have reached the maximum limit of 100 favorites.');
+        }
+
         const { data: created, error } = await this.getDb()
           .from('watch_history')
           .insert({
@@ -287,14 +320,23 @@ class WatchHistoryService {
           throw new Error(`Failed to create favorite: ${error.message}`);
         }
 
-        // Track favorite creation
         posthogService.track('favorite_created', {
           contentId,
           contentType
         }, userId);
 
-        return this.mapDbToEntry(created);
+        entry = this.mapDbToEntry(created);
       }
+
+      // Keep the auto-managed "Favourites" playlist in sync (non-fatal)
+      try {
+        const { playlistService } = await import('./playlistService');
+        await playlistService.syncFavourite(userId, contentId, contentType, newFavState, meta);
+      } catch (syncErr) {
+        logger.warn('Favourites playlist sync failed (non-fatal):', syncErr);
+      }
+
+      return entry;
     } catch (error) {
       logger.error('Error toggling favorite:', error);
       Sentry.captureException(error);

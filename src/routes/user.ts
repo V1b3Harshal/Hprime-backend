@@ -261,17 +261,22 @@ const userRoutes: FastifyPluginAsync = async (f) => {
     try {
       const { user } = request as unknown as AuthProps;
 
-      // Use database view for better performance and consistency
-      const { data, error } = await getDb()
-        .from('user_favorites')
-        .select('*')
-        .eq('user_id', user.id);
+      const { playlistService } = await import('../services/playlistService');
+      const playlist = await playlistService.getOrCreateFavouritesPlaylist(user.id);
+      const items = await playlistService.getItems(user.id, playlist.id, 50);
 
-      if (error) {
-        throw new Error(`Failed to fetch favorites: ${error.message}`);
-      }
+      // Map to standard MediaItem format so frontend normalize() works correctly
+      const data = items.map(item => ({
+        id: item.contentId,
+        content_id: item.contentId,
+        content_type: item.contentType,
+        media_type: item.contentType,
+        title: item.title,
+        poster_path: item.posterPath,
+        is_favorite: true,
+      }));
 
-      return { success: true, data: data || [] };
+      return { success: true, data };
     } catch (error) {
       logErrorWithDetails(error, { context: 'Get favorites' });
       const safeError = createSafeErrorResponse(error);
@@ -369,7 +374,9 @@ const userRoutes: FastifyPluginAsync = async (f) => {
     contentId: Type.String({ maxLength: 50 })
   });
   const ToggleFavBodySchema = Type.Object({
-    contentType: Type.Union([Type.Literal('movie'), Type.Literal('tv')])
+    contentType: Type.Union([Type.Literal('movie'), Type.Literal('tv')]),
+    title: Type.Optional(Type.String({ maxLength: 255 })),
+    posterPath: Type.Optional(Type.String({ maxLength: 500 })),
   });
   type ToggleFavType = { Params: Static<typeof ToggleFavParamsSchema>, Body: Static<typeof ToggleFavBodySchema> };
 
@@ -383,11 +390,26 @@ const userRoutes: FastifyPluginAsync = async (f) => {
     try {
       const { user } = request as unknown as AuthProps;
       const { contentId } = request.params;
-      const { contentType } = request.body;
+      const { contentType, title, posterPath } = request.body;
 
-      const favorite = await watchHistoryService.toggleFavorite(user.id, contentId, contentType);
+      const favorite = await watchHistoryService.toggleFavorite(
+        user.id,
+        contentId,
+        contentType,
+        {
+          ...(title ? { title } : {}),
+          ...(posterPath ? { posterPath } : {}),
+        },
+      );
       return { success: true, data: favorite };
-    } catch (error) {
+    } catch (error: unknown) {
+      if (error instanceof Error && error.message.includes('FAVORITES_LIMIT')) {
+        return reply.code(400).send({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: error.message.split(': ')[1] || 'Maximum favorites limit reached.'
+        });
+      }
       logErrorWithDetails(error, { context: 'Toggle favorite' });
       const safeError = createSafeErrorResponse(error);
       return reply.code(safeError.statusCode).send(safeError);

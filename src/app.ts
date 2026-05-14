@@ -40,6 +40,7 @@ import authRoutes from './routes/auth';
 import feedbackRoutes from './routes/feedback';
 import adminRoutes from './routes/admin';
 import analyticsRoutes from './routes/analytics';
+import playlistRoutes from './routes/playlists';
 import websocket from '@fastify/websocket'; // WebSocket Support
 // import contentRoutes from './routes/content'; // Legacy - Moved to Edge Worker
 // import { initLazyVectorCron } from './cron/lazyVectorCron';
@@ -87,7 +88,7 @@ export class App {
             origin: this.config.cors.origin,
             credentials: true,
             methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-            allowedHeaders: ['Content-Type', 'Authorization', 'x-internal-key', 'x-csrf-token', 'x-fingerprint'],
+            allowedHeaders: this.config.cors.allowedHeaders,
             exposedHeaders: ['Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset', 'X-User-RateLimit-Limit', 'X-User-RateLimit-Remaining', 'X-User-RateLimit-Reset']
         });
         // this.fastify.register(helmet, this.config.security.helmet);
@@ -557,7 +558,11 @@ export class App {
                     workerUrl: configMap.mobile_worker_url ?? 'https://embed-proxy.v1b3-content.workers.dev',
                     apiBaseUrl: process.env.RENDER_EXTERNAL_URL 
                         || process.env.RAILWAY_PUBLIC_DOMAIN 
-                        || (process.env.NODE_ENV === 'production' ? 'https://hprime-backend.onrender.com' : 'http://10.0.2.2:3000'),
+                        || (process.env.NODE_ENV === 'production' 
+                            ? 'https://hprime-backend.onrender.com' 
+                            : (_request.hostname.includes('localhost') || _request.hostname.includes('127.0.0.1')) 
+                                ? `http://${_request.hostname}:${this.config.port}` 
+                                : 'http://10.0.2.2:3000'),
                     websocketUrl: process.env.WEBSOCKET_URL,
                     timestamp: new Date().toISOString()
                 });
@@ -591,6 +596,7 @@ export class App {
         this.fastify.register(feedbackRoutes, { prefix: '/v1/feedback' });
         this.fastify.register(adminRoutes, { prefix: '/v1/admin' });
         this.fastify.register(analyticsRoutes, { prefix: '/api/p' });
+        this.fastify.register(playlistRoutes, { prefix: '/v1/playlists' });
         // this.fastify.register(contentRoutes, { prefix: '/v1/content' }); // Legacy
 
         // Legacy routes without versioning for backward compatibility

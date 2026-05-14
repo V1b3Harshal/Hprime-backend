@@ -74,7 +74,7 @@ class UserRateLimitService {
         ratelimit = new Ratelimit({
           redis: this.redisClient,
           limiter: Ratelimit.slidingWindow(limit, window),
-          analytics: true, // Enable analytics for Upstash dashboard
+          analytics: false, // Disabled to save Redis requests
           prefix: `@upstash/ratelimit:${prefix}`,
         });
         this.limiters.set(limiterKey, ratelimit);
