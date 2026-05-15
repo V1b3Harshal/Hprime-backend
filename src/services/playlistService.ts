@@ -9,9 +9,9 @@ export interface Playlist {
   id: string;
   userId: string;
   name: string;
-  description?: string;
+  description?: string | undefined;
   isSystem: boolean;
-  systemType?: string;
+  systemType?: string | undefined;
   itemCount: number;
   createdAt: Date;
   updatedAt: Date;
@@ -22,8 +22,8 @@ export interface PlaylistItem {
   playlistId: string;
   contentId: string;
   contentType: 'movie' | 'tv';
-  title?: string;
-  posterPath?: string;
+  title?: string | undefined;
+  posterPath?: string | undefined;
   addedAt: Date;
   position: number;
 }
@@ -31,8 +31,8 @@ export interface PlaylistItem {
 export interface AddItemData {
   contentId: string;
   contentType: 'movie' | 'tv';
-  title?: string;
-  posterPath?: string;
+  title?: string | undefined;
+  posterPath?: string | undefined;
 }
 
 // ─────────────────────────────────────────────────────────
@@ -76,15 +76,14 @@ class PlaylistService {
   // ── Favourites playlist auto-management ─────────────────
 
   /**
-   * Get or create the system "Favourites" playlist for a user.
-   * Called automatically by toggleFavorite.
+   * Get or create a system playlist for a user.
    */
-  async getOrCreateFavouritesPlaylist(userId: string): Promise<Playlist> {
+  async getOrCreateSystemPlaylist(userId: string, systemType: string, name: string, description?: string): Promise<Playlist> {
     const { data: existing, error: findErr } = await this.db()
       .from('user_playlists')
       .select('*')
       .eq('user_id', userId)
-      .eq('system_type', 'favourites')
+      .eq('system_type', systemType)
       .single();
 
     if (!findErr && existing) {
@@ -95,20 +94,35 @@ class PlaylistService {
       .from('user_playlists')
       .insert({
         user_id: userId,
-        name: 'Favourites',
-        description: 'Your liked movies and shows',
+        name,
+        description,
         is_system: true,
-        system_type: 'favourites',
+        system_type: systemType,
       })
       .select()
       .single();
 
     if (createErr) {
-      throw new Error(`Failed to create Favourites playlist: ${createErr.message}`);
+      throw new Error(`Failed to create ${name} playlist: ${createErr.message}`);
     }
 
-    logger.info('Created Favourites playlist', { userId });
+    logger.info(`Created ${name} playlist`, { userId });
     return this.mapPlaylist(created);
+  }
+
+  /**
+   * Get or create the system "Favourites" playlist for a user.
+   * Called automatically by toggleFavorite.
+   */
+  async getOrCreateFavouritesPlaylist(userId: string): Promise<Playlist> {
+    return this.getOrCreateSystemPlaylist(userId, 'favourites', 'Favourites', 'Your liked movies and shows');
+  }
+
+  /**
+   * Get or create the system "Watchlist" playlist for a user.
+   */
+  async getOrCreateWatchlistPlaylist(userId: string): Promise<Playlist> {
+    return this.getOrCreateSystemPlaylist(userId, 'watchlist', 'My List', 'Movies and shows you want to watch');
   }
 
   /**
@@ -388,6 +402,29 @@ class PlaylistService {
       .eq('content_id', contentId);
 
     if (error) throw new Error(`Failed to remove item: ${error.message}`);
+  }
+
+  /** Toggle an item in a playlist. */
+  async toggleItem(
+    userId: string,
+    playlistId: string,
+    item: AddItemData,
+  ): Promise<{ added: boolean }> {
+    // Check if exists
+    const { data: existing } = await this.db()
+      .from('user_playlist_items')
+      .select('id')
+      .eq('playlist_id', playlistId)
+      .eq('content_id', item.contentId)
+      .single();
+
+    if (existing) {
+      await this.removeItem(userId, playlistId, item.contentId);
+      return { added: false };
+    } else {
+      await this.addItem(userId, playlistId, item);
+      return { added: true };
+    }
   }
 }
 

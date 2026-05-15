@@ -16,6 +16,7 @@ import { UpdateProfileData } from '../services/userProfileService';
 
 import { authMiddleware } from '../middleware/auth';
 import { userActivityService } from '../services/userActivityService';
+import { playlistService } from '../services/playlistService';
 
 type AuthProps = {
   user: { id: string; email?: string; [key: string]: unknown };
@@ -261,7 +262,6 @@ const userRoutes: FastifyPluginAsync = async (f) => {
     try {
       const { user } = request as unknown as AuthProps;
 
-      const { playlistService } = await import('../services/playlistService');
       const playlist = await playlistService.getOrCreateFavouritesPlaylist(user.id);
       const items = await playlistService.getItems(user.id, playlist.id, 50);
 
@@ -607,6 +607,45 @@ const userRoutes: FastifyPluginAsync = async (f) => {
       logErrorWithDetails(error, { context: 'Register Device Token' });
       return reply.code(500).send({ error: 'Failed to register token' });
     }
+  });
+
+  // =====================
+  // WATCHLIST (MY LIST)
+  // =====================
+
+  fastify.get('/watchlist', async (request) => {
+    const { user } = request as unknown as AuthProps;
+    const playlist = await playlistService.getOrCreateWatchlistPlaylist(user.id);
+    const items = await playlistService.getItems(user.id, playlist.id);
+    return { success: true, data: items };
+  });
+
+  const WatchlistBodySchema = Type.Object({
+    contentType: Type.Union([Type.Literal('movie'), Type.Literal('tv')]),
+    title: Type.Optional(Type.String()),
+    posterPath: Type.Optional(Type.String()),
+  });
+  type WatchlistBodyType = { Params: { id: string }; Body: Static<typeof WatchlistBodySchema> };
+
+  fastify.post<WatchlistBodyType>('/watchlist/:id', {
+    schema: {
+      params: Type.Object({ id: Type.String() }),
+      body: WatchlistBodySchema
+    }
+  }, async (request) => {
+    const { user } = request as unknown as AuthProps;
+    const { id } = request.params;
+    const { contentType, title, posterPath } = request.body;
+
+    const playlist = await playlistService.getOrCreateWatchlistPlaylist(user.id);
+    const result = await playlistService.toggleItem(user.id, playlist.id, {
+      contentId: id,
+      contentType,
+      title,
+      posterPath
+    });
+
+    return { success: true, added: result.added };
   });
 
 
