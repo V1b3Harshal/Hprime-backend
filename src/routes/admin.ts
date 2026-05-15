@@ -799,6 +799,21 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
                     ipAddress: request.ip
                 });
 
+                // PERSIST: Add to the persistent notifications table for the user feed (history)
+                // This will also trigger the Realtime DB listener in the mobile app
+                try {
+                    const supabaseAdmin = getSupabaseServiceClient();
+                    await supabaseAdmin.from('notifications').insert({
+                        user_id: userId || null,
+                        title,
+                        body,
+                        type: type || 'info',
+                        created_at: new Date().toISOString()
+                    });
+                } catch (persistErr) {
+                    logger.error(`Failed to persist notification: ${(persistErr as Error).message}`);
+                }
+
                 // PROFESSIONAL APPROACH: Securely emit real-time WebSocket fallback
                 // directly from our trusted backend Service Role key, bypassing FCM failures
                 // without trusting frontend P2P broadcasts.

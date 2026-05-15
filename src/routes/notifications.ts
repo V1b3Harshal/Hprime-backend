@@ -220,24 +220,24 @@ const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
       const limit = Math.min(parseInt(_request.query.limit || '30'), 50);
       const offset = parseInt(_request.query.offset || '0');
 
-      // Fetch SEND_NOTIFICATION audit entries (admin broadcasts to all_users only)
-      const { data: logs, count, error } = await supabaseAdmin
-          .from('admin_audit_log')
-          .select('id, created_at, details, target_id', { count: 'exact' })
-          .eq('action', 'SEND_NOTIFICATION')
-          .eq('target_id', 'all_users')
+      // Fetch from the persistent notifications table (broadcasts only)
+      const { data: items, count, error } = await supabaseAdmin
+          .from('notifications')
+          .select('*', { count: 'exact' })
+          .is('user_id', null)
           .order('created_at', { ascending: false })
           .range(offset, offset + limit - 1);
 
       if (error) throw error;
 
-      // Sanitize: only expose title, body, type, and timestamp — no admin info
-      const sanitized = (logs || []).map(log => ({
-        id: log.id,
-        title: log.details?.title || log.details?.message?.slice(0, 60) || 'Notification',
-        body: log.details?.body || log.details?.message || '',
-        type: log.details?.type || 'info',
-        created_at: log.created_at
+      // Sanitize response
+      const sanitized = (items || []).map(item => ({
+        id: item.id,
+        title: item.title,
+        body: item.body,
+        type: item.type || 'info',
+        created_at: item.created_at,
+        is_personal: false
       }));
 
       return {
@@ -274,24 +274,23 @@ const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
       const limit = Math.min(parseInt(request.query.limit || '20'), 50);
       const offset = parseInt(request.query.offset || '0');
 
-      // Fetch unified feed: target_id = 'all_users' OR target_id = userId
-      const { data: logs, count, error } = await supabaseAdmin
-          .from('admin_audit_log')
-          .select('id, created_at, details, target_id', { count: 'exact' })
-          .eq('action', 'SEND_NOTIFICATION')
-          .or(`target_id.eq.all_users,target_id.eq.${user.id}`)
+      // Fetch unified feed: global notifications (user_id IS NULL) OR user specific
+      const { data: items, count, error } = await supabaseAdmin
+          .from('notifications')
+          .select('*', { count: 'exact' })
+          .or(`user_id.is.null,user_id.eq.${user.id}`)
           .order('created_at', { ascending: false })
           .range(offset, offset + limit - 1);
 
       if (error) throw error;
 
-      const sanitized = (logs || []).map(log => ({
-        id: log.id,
-        title: log.details?.title || log.details?.message?.slice(0, 60) || 'Notification',
-        body: log.details?.body || log.details?.message || '',
-        type: log.details?.type || (log.target_id === 'all_users' ? 'info' : 'personal'),
-        created_at: log.created_at,
-        is_personal: log.target_id !== 'all_users'
+      const sanitized = (items || []).map(item => ({
+        id: item.id,
+        title: item.title,
+        body: item.body,
+        type: item.type || (item.user_id ? 'personal' : 'info'),
+        created_at: item.created_at,
+        is_personal: !!item.user_id
       }));
 
       return {
