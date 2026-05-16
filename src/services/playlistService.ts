@@ -115,7 +115,7 @@ class PlaylistService {
    * Called automatically by toggleFavorite.
    */
   async getOrCreateFavouritesPlaylist(userId: string): Promise<Playlist> {
-    return this.getOrCreateSystemPlaylist(userId, 'favourites', 'Favourites', 'Your liked movies and shows');
+    return this.getOrCreateWatchlistPlaylist(userId);
   }
 
   /**
