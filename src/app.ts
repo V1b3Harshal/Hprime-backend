@@ -1,6 +1,6 @@
 import Fastify, { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
 import cors from '@fastify/cors';
-// import helmet from '@fastify/helmet';
+import helmet from '@fastify/helmet';
 import rateLimit from '@fastify/rate-limit';
 import compress from '@fastify/compress';
 import multipart from '@fastify/multipart';
@@ -91,7 +91,12 @@ export class App {
             allowedHeaders: this.config.cors.allowedHeaders,
             exposedHeaders: ['Retry-After', 'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset', 'X-User-RateLimit-Limit', 'X-User-RateLimit-Remaining', 'X-User-RateLimit-Reset']
         });
-        // this.fastify.register(helmet, this.config.security.helmet);
+
+        // Security headers (HSTS, X-Frame-Options, X-Content-Type-Options, etc.)
+        this.fastify.register(helmet, {
+            contentSecurityPolicy: false, // Disabled: securityService sets a custom CSP
+            hsts: { maxAge: 31536000, includeSubDomains: true },
+        });
 
         // Enhanced rate limiting with security service and per-user limits
         const rateLimitConfig = {
@@ -109,22 +114,18 @@ export class App {
                     return;
                 }
 
-                // BYPASS for Admin Users
+                // BYPASS for Admin Users (fast JWT decode — no network call)
                 const authHeader = request.headers.authorization;
                 if (authHeader && authHeader.startsWith('Bearer ')) {
                     try {
-                        const token = authHeader.replace('Bearer ', '');
-                        const client = getSupabase();
-                        if (client) {
-                            const { data: { user } } = await client.auth.getUser(token);
-                            const isAdmin = user?.user_metadata?.role === 'admin' || user?.app_metadata?.role === 'admin';
-                            if (isAdmin) {
-                                logger.info(`Bypassing rate limit for admin user: ${user?.id}`);
-                                return; // Skip rate limiting
-                            }
+                        const token = authHeader.split(' ')[1];
+                        const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
+                        const isAdmin = payload?.user_metadata?.role === 'admin' || payload?.app_metadata?.role === 'admin';
+                        if (isAdmin) {
+                            return; // Skip rate limiting for admins
                         }
-                    } catch (e) {
-                        // Continue to normal rate limiting if auth check fails
+                    } catch {
+                        // Continue to normal rate limiting if JWT decode fails
                     }
                 }
 
@@ -205,7 +206,7 @@ export class App {
             transformStaticCSP: (header: unknown) => header,
         });
 
-        // Global Maintenance Mode Cache (5 seconds)
+        // Global Maintenance Mode Cache (30 seconds — maintenance changes are rare)
         let maintenanceCache: { enabled: boolean; timestamp: number } | null = null;
 
         // Security middleware
@@ -214,12 +215,9 @@ export class App {
             const bypassRoutes = ['/health', '/api/config', '/test', '/v1/admin/settings', '/api/p', '/v1/auth'];
             const isBypass = bypassRoutes.some(route => request.url.startsWith(route));
 
-            // 2. Add security headers
+            // 2. Security headers are now handled by @fastify/helmet plugin.
+            //    Only add app-specific headers here.
             securityService.addSecurityHeaders(request, reply);
-            reply.header('X-Content-Type-Options', 'nosniff');
-            reply.header('X-Frame-Options', 'DENY');
-            reply.header('X-XSS-Protection', '1; mode=block');
-            reply.header('Referrer-Policy', 'strict-origin-when-cross-origin');
 
             // 3. Fast Admin Check (JWT decode, no DB hit)
             let isAdmin = false;
@@ -239,8 +237,8 @@ export class App {
                 try {
                     const client = getSupabase();
                     if (client) {
-                        // Refresh cache if older than 1 second
-                        if (!maintenanceCache || Date.now() - maintenanceCache.timestamp > 1000) {
+                        // Refresh cache if older than 30 seconds
+                        if (!maintenanceCache || Date.now() - maintenanceCache.timestamp > 30_000) {
                             const { data: settings } = await client
                                 .from('system_settings')
                                 .select('value')
@@ -453,35 +451,8 @@ export class App {
             };
         });
 
-        // CSRF token endpoint
-        this.fastify.get('/csrf-token', {
-            preHandler: [async (_request: FastifyRequest, reply: FastifyReply) => {
-                // Generate a real CSRF token
-                // eslint-disable-next-line @typescript-eslint/no-require-imports
-                const crypto = require('crypto');
-                const csrfToken = crypto.randomBytes(32).toString('hex');
-                reply.header('X-CSRF-Token', csrfToken);
-            }]
-        }, async (_request: FastifyRequest, _reply: FastifyReply) => {
-            // eslint-disable-next-line @typescript-eslint/no-require-imports
-            const crypto = require('crypto');
-            const csrfToken = crypto.randomBytes(32).toString('hex');
-
-            // Store token in Redis for validation (if available)
-            try {
-                const { getRedisClient } = await import('./config/redis');
-                const redis = getRedisClient();
-                await redis.set(`csrf:${_request.ip}:${Date.now()}`, csrfToken, { ex: 3600 }); // 1 hour expiry
-            } catch (error) {
-                // Fallback to in-memory storage
-                console.warn('Redis not available for CSRF token storage');
-            }
-
-            return {
-                csrfToken,
-                timestamp: new Date().toISOString()
-            };
-        });
+        // CSRF: Not needed — API uses Bearer token auth, not cookie-based sessions.
+        // CSRF attacks only apply to cookie-auth. Removed to avoid false sense of security.
 
         // Image Proxy Endpoint (Bypass ISP Blocking)
         this.fastify.get('/proxy/image', async (request: FastifyRequest, reply: FastifyReply) => {
@@ -585,11 +556,7 @@ export class App {
             return { message: 'Welcome to Movie Streaming Backend!' };
         });
 
-        // Register routes with versioning
-
-        // providers logic moved to frontend + workers
-        // watch-together removed
-        this.fastify.register(userRoutes, { prefix: '/v1/users' });
+        // Register routes with versioning (canonical prefixes)
         this.fastify.register(userRoutes, { prefix: '/v1/user' });
         this.fastify.register(notificationsRoutes, { prefix: '/v1/notifications' });
         this.fastify.register(authRoutes, { prefix: '/v1/auth' });
@@ -597,14 +564,20 @@ export class App {
         this.fastify.register(adminRoutes, { prefix: '/v1/admin' });
         this.fastify.register(analyticsRoutes, { prefix: '/api/p' });
         this.fastify.register(playlistRoutes, { prefix: '/v1/playlists' });
-        // this.fastify.register(contentRoutes, { prefix: '/v1/content' }); // Legacy
 
-        // Legacy routes without versioning for backward compatibility
-
-        this.fastify.register(userRoutes, { prefix: '/user' });
-        this.fastify.register(notificationsRoutes, { prefix: '/notifications' });
-        this.fastify.register(authRoutes, { prefix: '/auth' });
-        // this.fastify.register(contentRoutes, { prefix: '/content' }); // Legacy
+        // Legacy route redirects (avoids duplicate handler registration)
+        const legacyRedirects: Record<string, string> = {
+            '/v1/users': '/v1/user',
+            '/user': '/v1/user',
+            '/notifications': '/v1/notifications',
+            '/auth': '/v1/auth',
+        };
+        for (const [oldPrefix, newPrefix] of Object.entries(legacyRedirects)) {
+            this.fastify.all(`${oldPrefix}/*`, async (request, reply) => {
+                const newUrl = request.url.replace(oldPrefix, newPrefix);
+                return reply.redirect(newUrl, 308);
+            });
+        }
     }
 
     private registerErrorHandlers() {

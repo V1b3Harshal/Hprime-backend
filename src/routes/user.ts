@@ -505,6 +505,42 @@ const userRoutes: FastifyPluginAsync = async (f) => {
     }
   });
 
+  // Get onboarding status — lightweight, never fails, used by frontend to decide if modal shows
+  fastify.get('/profile/onboarding-status', async (request, reply) => {
+    try {
+      const { user } = request as unknown as AuthProps;
+      const profile = await userProfileService.getOrCreateProfile(user.id);
+
+      const displayName = profile.displayName?.trim() || '';
+      const avatar = profile.avatar?.trim() || '';
+
+      // "User" is the auto-generated default — treat it as not set
+      const hasRealName = displayName.length > 1 && displayName.toLowerCase() !== 'user';
+      const hasAvatar = avatar.length > 0;
+
+      return {
+        success: true,
+        data: {
+          needsOnboarding: !hasRealName || !hasAvatar,
+          profile: {
+            displayName: profile.displayName,
+            avatar: profile.avatar
+          }
+        }
+      };
+    } catch (error) {
+      logErrorWithDetails(error, { context: 'Get onboarding status' });
+      // Safe fallback — if we can't determine status, assume onboarding is needed
+      return reply.code(200).send({
+        success: true,
+        data: {
+          needsOnboarding: true,
+          profile: { displayName: null, avatar: null }
+        }
+      });
+    }
+  });
+
   const ProfileBodySchema = Type.Object({
     displayName: Type.Optional(Type.String({ maxLength: 100 })),
     avatar: Type.Optional(Type.String({ maxLength: 500 })),

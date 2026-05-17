@@ -158,18 +158,23 @@ class UserProfileService {
 
       if (data.displayName && data.displayName !== currentProfile.displayName) {
         let isOnCooldown = false;
-        try {
-          // eslint-disable-next-line @typescript-eslint/no-require-imports
-          const { getRedisClient } = require('../config/redis');
-          const redis = getRedisClient();
-          const cooldownKey = `name_change_cooldown:${userId}`;
-          isOnCooldown = await redis.get(cooldownKey);
-        } catch (error) {
-          logger.warn('Redis unavailable or errored for cooldown check, bypassing.', { error });
-        }
+        // Skip cooldown if the current name is the default 'User' — this is first-time onboarding
+        const isFirstTimeSetup = !currentProfile.displayName || currentProfile.displayName === 'User';
 
-        if (isOnCooldown) {
-          throw new Error('RATE_LIMIT: You can only change your name once every 14 days.');
+        if (!isFirstTimeSetup) {
+          try {
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
+            const { getRedisClient } = require('../config/redis');
+            const redis = getRedisClient();
+            const cooldownKey = `name_change_cooldown:${userId}`;
+            isOnCooldown = await redis.get(cooldownKey);
+          } catch (error) {
+            logger.warn('Redis unavailable or errored for cooldown check, bypassing.', { error });
+          }
+
+          if (isOnCooldown) {
+            throw new Error('RATE_LIMIT: You can only change your name once every 14 days.');
+          }
         }
         updatePayload.display_name = data.displayName;
       } else if (data.displayName === currentProfile.displayName) {
@@ -208,8 +213,9 @@ class UserProfileService {
         throw new Error(`Failed to update user profile: ${error.message}`);
       }
 
-      // If name was changed successfully, set the 14-day cooldown
-      if (data.displayName && data.displayName !== currentProfile.displayName) {
+      // If name was changed successfully, set the 14-day cooldown (skip for first-time onboarding)
+      const isFirstTimeSetup = !currentProfile.displayName || currentProfile.displayName === 'User';
+      if (data.displayName && data.displayName !== currentProfile.displayName && !isFirstTimeSetup) {
         try {
           // eslint-disable-next-line @typescript-eslint/no-require-imports
           const { getRedisClient } = require('../config/redis');
