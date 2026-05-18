@@ -257,22 +257,25 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     }
 
     try {
-      // 3. User Existence Check (Saves credits)
+      // 3. User Existence Check (Saves credits) & 14-day Cooldown Verification
+      let foundUserId: string | null = null;
+      let authUserMetadata: Record<string, any> | null = null;
+
       try {
         // Query user limits securely using service key to bypass RLS
-        const { data: foundUser } = await getSupabaseServiceClient()
+        const { data: profile } = await getSupabaseServiceClient()
           .from('user_profiles')
           .select('user_id, banned')
           .eq('email', email)
           .maybeSingle();
 
-        if (!foundUser) {
+        if (!profile) {
           // Explicitly return 404 to Frontend so it shows "User not found"
           return ResponseHandler.error(reply, 'No account found with this email.', 404, 'NOT_FOUND');
         }
 
         // CHECK IF USER IS BANNED - block password reset
-        if (foundUser.banned) {
+        if (profile.banned) {
           logger.warn(`Banned user attempted password reset: ${email}`);
           return ResponseHandler.error(
             reply,
@@ -282,10 +285,36 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
           );
         }
 
+        foundUserId = profile.user_id;
+
+        // Secure 14-day Cooldown Check
+        const { data: authUser } = await getSupabaseServiceClient()
+          .auth.admin.getUserById(profile.user_id);
+        
+        if (authUser?.user) {
+          authUserMetadata = authUser.user.user_metadata;
+          if (authUserMetadata?.last_password_reset_at) {
+            const lastReset = authUserMetadata.last_password_reset_at;
+            const fourteenDays = 14 * 24 * 60 * 60 * 1000;
+            const timePassed = Date.now() - lastReset;
+            if (timePassed < fourteenDays) {
+              const daysLeft = Math.ceil((fourteenDays - timePassed) / (24 * 60 * 60 * 1000));
+              return ResponseHandler.error(
+                reply,
+                `For security, you can only reset your password once every 14 days. Please try again in ${daysLeft} days.`,
+                400,
+                'RESET_COOLDOWN'
+              );
+            }
+          }
+        }
+
       } catch (adminError) {
         logger.warn('Admin check failed, falling back to blind send:', adminError);
-        // If admin check fails (e.g. key missing), proceed to try sending anyway to be safe?
-        // No, if key missing, we likely can't verify. Let's error safe.
+        // If it's a structural/database error, propagate or handle safely
+        if (adminError && (adminError as any).statusCode) {
+          return; // Let Fastify return the reply
+        }
       }
 
       // 4. Send Reset Email
@@ -298,6 +327,20 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
           return ResponseHandler.error(reply, 'Too many requests. Please wait.', 429, 'TOO_MANY_REQUESTS');
         }
         throw error;
+      }
+
+      // 5. Update user metadata securely on success
+      if (foundUserId) {
+        try {
+          await getSupabaseServiceClient().auth.admin.updateUserById(foundUserId, {
+            user_metadata: {
+              ...(authUserMetadata || {}),
+              last_password_reset_at: Date.now()
+            }
+          });
+        } catch (metaErr) {
+          logger.warn('Failed to update secure reset metadata:', metaErr);
+        }
       }
 
       return ResponseHandler.success(reply, { message: 'Password reset email sent' });
