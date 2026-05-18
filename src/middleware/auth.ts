@@ -88,8 +88,8 @@ export const authMiddleware = async (req: FastifyRequest, reply: FastifyReply) =
         ((req as unknown) as Record<string, string>).sessionId = tokenHash;
 
         // 2. [CRITICAL] Check Email Verification
-        // STRICT MODE: User MUST have verified their email
-        if (!user.email_confirmed_at) {
+        // Enforce only if explicitly required by environment
+        if (process.env.REQUIRE_EMAIL_VERIFICATION === 'true' && !user.email_confirmed_at) {
             logger.warn(`Unverified email access attempt by user: ${user.id} (${user.email})`);
             return reply.code(403).send({
                 statusCode: 403,
