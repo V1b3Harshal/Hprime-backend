@@ -512,16 +512,16 @@ const userRoutes: FastifyPluginAsync = async (f) => {
       const profile = await userProfileService.getOrCreateProfile(user.id);
 
       const displayName = profile.displayName?.trim() || '';
-      const avatar = profile.avatar?.trim() || '';
 
       // "User" is the auto-generated default — treat it as not set
       const hasRealName = displayName.length > 1 && displayName.toLowerCase() !== 'user';
-      const hasAvatar = avatar.length > 0;
 
+      // Only require a real name to pass onboarding. Avatar is encouraged but not mandatory
+      // for users who already have a name set (prevents re-triggering for existing users).
       return {
         success: true,
         data: {
-          needsOnboarding: !hasRealName || !hasAvatar,
+          needsOnboarding: !hasRealName,
           profile: {
             displayName: profile.displayName,
             avatar: profile.avatar
