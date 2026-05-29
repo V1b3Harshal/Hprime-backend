@@ -1,7 +1,7 @@
 import { logger } from './logger';
 
 export async function verifyTurnstile(token: string | undefined): Promise<boolean> {
-    const secretKey = process.env.CF_TURNSTILE_SECRET_KEY;
+    let secretKey = process.env.CF_TURNSTILE_SECRET_KEY;
 
     // If no secret key is configured, bypass verification (useful for local dev without keys)
     if (!secretKey) {
@@ -13,6 +13,17 @@ export async function verifyTurnstile(token: string | undefined): Promise<boolea
 
     if (!token) {
         return false;
+    }
+
+    // Automatically use Cloudflare dummy secret key for testing tokens in non-production environments
+    const isDummyToken = token.toLowerCase().includes('dummy') || 
+                         token.startsWith('1x00000000') || 
+                         token.startsWith('2x00000000') || 
+                         token.startsWith('3x00000000');
+
+    if (isDummyToken && process.env.NODE_ENV !== 'production') {
+        logger.info(`Dummy Turnstile token detected in non-production environment: "${token}". Using official dummy secret key.`);
+        secretKey = '1x0000000000000000000000000000000AA';
     }
 
     try {
@@ -38,3 +49,4 @@ export async function verifyTurnstile(token: string | undefined): Promise<boolea
         return false;
     }
 }
+

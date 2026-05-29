@@ -42,7 +42,7 @@ services:
       - key: POSTHOG_API_KEY
         value: phc_Q9XoOlmaG2rFW8CrhVFcW6sfXeR9FMCBIjuHxkRusgD
       - key: CF_TURNSTILE_SECRET_KEY
-        value: 0x4AAAAAACsya-sHifkyAr863pw0Jbcan-U
+        value: 0x4AAAAAADYZkg-Xm-9xKUoXnCTHq4zSlA4
       
       # Cloudflare & Sentry
       - key: CLOUDFLARE_API_TOKEN
