@@ -46,7 +46,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
       }).parse(request.body);
 
       // Verify Turnstile Token
-      const isValidToken = await verifyTurnstile(turnstileToken);
+      const isValidToken = await verifyTurnstile(turnstileToken, request.headers.origin);
       if (!isValidToken && process.env.CF_TURNSTILE_SECRET_KEY) {
         logger.warn(`Turnstile check failed for login: ${email}`);
         return ResponseHandler.error(reply, "Security verification failed. Please try again.", 403, "CAPTCHA_FAILED");
@@ -150,7 +150,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     const { email, password, displayName, turnstileToken } = registerSchema.body.parse(request.body);
 
     // Verify Turnstile Token
-    const isValidToken = await verifyTurnstile(turnstileToken);
+    const isValidToken = await verifyTurnstile(turnstileToken, request.headers.origin);
     if (!isValidToken && process.env.CF_TURNSTILE_SECRET_KEY) {
       logger.warn(`Turnstile check failed for register: ${email}`);
       return ResponseHandler.error(reply, "Security verification failed. Please try again.", 403, "CAPTCHA_FAILED");
@@ -250,7 +250,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     const { email, turnstileToken } = z.object({ email: z.string().email().transform(str => str.toLowerCase()), turnstileToken: z.string().optional() }).parse(request.body);
 
     // Verify Turnstile Token
-    const isValidToken = await verifyTurnstile(turnstileToken);
+    const isValidToken = await verifyTurnstile(turnstileToken, request.headers.origin);
     if (!isValidToken && process.env.CF_TURNSTILE_SECRET_KEY) {
       logger.warn(`Turnstile check failed for forgot password: ${email}`);
       return ResponseHandler.error(reply, "Security verification failed. Please try again.", 403, "CAPTCHA_FAILED");
