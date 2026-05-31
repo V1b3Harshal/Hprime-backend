@@ -34,6 +34,7 @@ export const getAppConfig = (): AppConfig => {
 
   // CORS configuration
   // Explicitly allow frontend and backend origins for better browser compatibility (e.g. Brave)
+  const configuredCors = env.CORS_ORIGIN ? env.CORS_ORIGIN.split(',').map(o => o.trim()) : [];
   const corsOrigin = [
     'http://localhost:3000',
     'http://localhost:3001',
@@ -47,7 +48,8 @@ export const getAppConfig = (): AppConfig => {
     'hprime://',
     'http://localhost:8081',
     'http://127.0.0.1:8081',
-    env.FRONTEND_URL
+    env.FRONTEND_URL,
+    ...configuredCors
   ].filter(Boolean) as string[];
 
   return {
