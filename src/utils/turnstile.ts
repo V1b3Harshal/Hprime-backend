@@ -49,6 +49,9 @@ export async function verifyTurnstile(token: string | undefined, origin?: string
         clearTimeout(timeout);
 
         const outcome = await result.json();
+        if (!outcome.success) {
+            logger.warn(`Turnstile verification rejected:`, outcome);
+        }
         return !!outcome.success;
     } catch (err) {
         logger.error('Turnstile verification failed:', err);
