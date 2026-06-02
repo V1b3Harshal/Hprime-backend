@@ -49,24 +49,75 @@ export class StreamingChartsService {
   }
 
   /**
+   * Helper function to normalize a title for comparison
+   */
+  private normalizeTitle(t: string): string {
+    return t
+      .toLowerCase()
+      .replace(/[^\w\s\d]/g, '') // remove punctuation/special characters
+      .replace(/\s+/g, ' ') // collapse multiple spaces
+      .trim();
+  }
+
+  /**
+   * Verification step to ensure search results are a reasonable match
+   */
+  private isGoodMatch(scrapedTitle: string, tmdbTitle: string, tmdbOriginalTitle?: string): boolean {
+    const normScraped = this.normalizeTitle(scrapedTitle);
+    const normTmdb = this.normalizeTitle(tmdbTitle);
+    const normOriginal = tmdbOriginalTitle ? this.normalizeTitle(tmdbOriginalTitle) : '';
+
+    if (!normScraped || !normTmdb) return false;
+
+    // 1. Exact match or original title match
+    if (normScraped === normTmdb || normScraped === normOriginal) {
+      return true;
+    }
+
+    // 2. Starts with or ends with if both are reasonably long
+    if (normScraped.length >= 4 && normTmdb.length >= 4) {
+      if (normTmdb.startsWith(normScraped) || normScraped.startsWith(normTmdb)) {
+        return true;
+      }
+    }
+
+    // 3. Handle colon subtitles
+    if (scrapedTitle.includes(':')) {
+      const scrapedMain = this.normalizeTitle(scrapedTitle.split(':')[0]);
+      if (scrapedMain === normTmdb || scrapedMain === normOriginal) {
+        return true;
+      }
+    }
+    if (tmdbTitle.includes(':')) {
+      const tmdbMain = this.normalizeTitle(tmdbTitle.split(':')[0]);
+      if (normScraped === tmdbMain) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
    * Resolves a scraped title to a TMDB ID using multi-fallback strategy.
    * Utilizes the scraped_title_mappings cache to avoid duplicate API searches.
    */
   public async resolveTmdbId(title: string, mediaType: 'movie' | 'tv'): Promise<number | null> {
     try {
-      // 1. Check database cache (only hit if it resolved to a non-null ID)
+      // 1. Check database cache by BOTH title and media type
       const { data: cached, error: cacheError } = await this.db()
         .from('scraped_title_mappings')
         .select('tmdb_id')
         .eq('scraped_title', title)
+        .eq('media_type', mediaType)
         .maybeSingle();
 
       if (cacheError) {
-        logger.warn(`Error querying title mapping cache for "${title}": ${cacheError.message}`);
+        logger.warn(`Error querying title mapping cache for "${title}" (${mediaType}): ${cacheError.message}`);
       }
 
       if (cached && cached.tmdb_id !== null) {
-        logger.info(`🎯 Cache Hit: Resolved "${title}" -> TMDB ID ${cached.tmdb_id}`);
+        logger.info(`🎯 Cache Hit: Resolved "${title}" (${mediaType}) -> TMDB ID ${cached.tmdb_id}`);
         return cached.tmdb_id;
       }
 
@@ -124,25 +175,43 @@ export class StreamingChartsService {
 
           const results = response.data?.results;
           if (results && results.length > 0) {
-            tmdbId = results[0].id;
-            logger.info(`✅ Match found via [${strat.label}] for "${title}" -> Resolved to "${results[0].title || results[0].name}" (ID: ${tmdbId})`);
-            break;
+            // Find the best match that passes isGoodMatch
+            let bestMatch = null;
+            for (const result of results) {
+              const resultTitle = result.title || result.name;
+              const resultOrigTitle = result.original_title || result.original_name;
+              if (this.isGoodMatch(strat.queryStr, resultTitle, resultOrigTitle)) {
+                bestMatch = result;
+                break;
+              }
+            }
+
+            // Fallback to first result if it passes isGoodMatch
+            const candidate = bestMatch || (results[0] && this.isGoodMatch(strat.queryStr, results[0].title || results[0].name, results[0].original_title || results[0].original_name) ? results[0] : null);
+
+            if (candidate) {
+              tmdbId = candidate.id;
+              logger.info(`✅ Match found via [${strat.label}] for "${title}" (${mediaType}) -> Resolved to "${candidate.title || candidate.name}" (ID: ${tmdbId})`);
+              break;
+            } else {
+              logger.info(`⚠️ Search candidate "${results[0]?.title || results[0]?.name}" did not pass heuristic verification for "${title}"`);
+            }
           }
         } catch (searchError: any) {
           logger.warn(`Search strategy [${strat.label}] failed: ${searchError.message || searchError}`);
         }
       }
 
-      // 3. Cache the result (even if null, to avoid constant hammering, but we will retry if we change logic)
+      // 3. Cache the result (even if null, to avoid constant hammering)
       await this.db().from('scraped_title_mappings').upsert({
         scraped_title: title,
         tmdb_id: tmdbId,
         media_type: mediaType,
-      }, { onConflict: 'scraped_title' });
+      }, { onConflict: 'scraped_title,media_type' });
 
       return tmdbId;
     } catch (error: any) {
-      logger.error(`Error resolving TMDB ID for "${title}": ${error.message || error}`);
+      logger.error(`Error resolving TMDB ID for "${title}" (${mediaType}): ${error.message || error}`);
       return null;
     }
   }
