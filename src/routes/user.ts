@@ -548,30 +548,33 @@ const userRoutes: FastifyPluginAsync = async (f) => {
       const { user } = request as unknown as AuthProps;
       const profile = await userProfileService.getOrCreateProfile(user.id);
 
-      const displayName = profile.displayName?.trim() || '';
+      const displayName = (profile.displayName ?? '').trim();
 
       // "User" is the auto-generated default — treat it as not set
+      // null / empty / single-char names are also treated as not set
       const hasRealName = displayName.length > 1 && displayName.toLowerCase() !== 'user';
 
-      // Only require a real name to pass onboarding. Avatar is encouraged but not mandatory
-      // for users who already have a name set (prevents re-triggering for existing users).
+      // A user who already has both a real name AND an avatar is definitely onboarded.
+      // We only require a real name to pass — avatar is encouraged but not mandatory.
       return {
         success: true,
         data: {
           needsOnboarding: !hasRealName,
           profile: {
-            displayName: profile.displayName,
-            avatar: profile.avatar
+            displayName: profile.displayName || null,
+            avatar: profile.avatar || null
           }
         }
       };
     } catch (error) {
-      logErrorWithDetails(error, { context: 'Get onboarding status' });
-      // Safe fallback — if we can't determine status, assume onboarding is needed
+      const userId = (request as unknown as AuthProps)?.user?.id || 'unknown';
+      logErrorWithDetails(error, { context: 'Get onboarding status', userId });
+      // Safe fallback — if we can't determine status, assume onboarding is NOT needed (fail-open)
+      // to prevent locking out existing users if the database is temporarily down.
       return reply.code(200).send({
         success: true,
         data: {
-          needsOnboarding: true,
+          needsOnboarding: false,
           profile: { displayName: null, avatar: null }
         }
       });

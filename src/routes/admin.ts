@@ -11,8 +11,8 @@ import { z } from 'zod';
 import { securityService } from '../services/securityService';
 import { userActivityService } from '../services/userActivityService';
 import { userProfileService } from '../services/userProfileService';
-import { streamingChartsService } from '../services/streamingChartsService';
-import { Type } from '@sinclair/typebox';
+
+
 
 // Types
 interface BanUserBody {
@@ -1387,38 +1387,6 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
         }
     });
 
-    // Ingest daily streaming charts from FlixPatrol via Firecrawl manually
-    fastify.post('/ingest-charts', {
-        schema: {
-            response: {
-                200: Type.Object({
-                    success: Type.Boolean(),
-                    message: Type.String()
-                }),
-                500: Type.Object({
-                    success: Type.Boolean(),
-                    error: Type.String()
-                })
-            }
-        }
-    }, async (request, reply) => {
-        try {
-            const adminId = request.adminUser?.id || 'system';
-            await logAdminAction({
-                adminId,
-                action: 'trigger_charts_ingestion',
-                details: { triggered_by: request.adminUser?.email || 'admin' },
-                ipAddress: request.ip
-            });
-
-            await streamingChartsService.ingestAllCharts();
-
-            return { success: true, message: 'Streaming charts ingestion completed successfully' };
-        } catch (error: any) {
-            logger.error('Manual charts ingestion failed:', error);
-            return reply.code(500).send({ success: false, error: error.message || 'Internal Server Error' });
-        }
-    });
 };
 
 export default adminRoutes;

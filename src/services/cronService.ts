@@ -1,8 +1,6 @@
 import cron from 'node-cron';
 import { logger } from '../utils/logger';
 import { getSupabase } from '../config/supabase';
-import { streamingChartsService } from './streamingChartsService';
-
 
 export class CronService {
     private static instance: CronService;
@@ -42,18 +40,7 @@ export class CronService {
             }
         });
 
-        // 2. Daily FlixPatrol Charts Ingestion (Runs every day at 2:00 AM)
-        cron.schedule('0 2 * * *', async () => {
-            logger.info('⏰ Running Daily FlixPatrol Charts Ingestion...');
-            try {
-                await streamingChartsService.ingestAllCharts();
-                logger.info('✅ Daily FlixPatrol Charts Ingestion Successful');
-            } catch (error) {
-                logger.error('❌ Daily FlixPatrol Charts Ingestion Failed:', error);
-            }
-        });
-
-        logger.info('Cron Service Initialized. Jobs scheduled: [Supabase Keep-Alive, FlixPatrol Ingestion]');
+        logger.info('Cron Service Initialized. Jobs scheduled: [Supabase Keep-Alive]');
     }
 }
 
