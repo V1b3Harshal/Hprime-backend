@@ -28,6 +28,9 @@ export interface UpdateWatchHistoryData {
   addToFavorites?: boolean;
   removeFromFavorites?: boolean;
   watchSessionId?: string;
+  title?: string | undefined;
+  posterPath?: string | undefined;
+  backdropPath?: string | undefined;
 }
 
 export interface WatchHistoryFilters {
@@ -92,6 +95,11 @@ class WatchHistoryService {
           updated_at: new Date().toISOString()
         };
 
+        // Always update metadata if provided (keeps posters fresh)
+        if (data.title) updateData.title = data.title;
+        if (data.posterPath) updateData.poster_path = data.posterPath;
+        if (data.backdropPath) updateData.backdrop_path = data.backdropPath;
+
         if (data.addToFavorites !== undefined) {
           updateData.favorite = data.addToFavorites;
         }
@@ -122,7 +130,10 @@ class WatchHistoryService {
             total_duration: data.totalDuration,
             completion_percentage: completionPercentage,
             favorite: data.addToFavorites || false,
-            watch_session_id: data.watchSessionId
+            watch_session_id: data.watchSessionId,
+            title: data.title || null,
+            poster_path: data.posterPath || null,
+            backdrop_path: data.backdropPath || null,
           })
           .select()
           .single();

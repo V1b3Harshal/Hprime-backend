@@ -35,7 +35,10 @@ const userRoutes: FastifyPluginAsync = async (f) => {
   const StartSessionBodySchema = Type.Object({
     contentId: Type.String({ maxLength: 50 }),
     contentType: Type.Union([Type.Literal('movie'), Type.Literal('tv')]),
-    initialProgress: Type.Optional(Type.Number({ minimum: 0 }))
+    initialProgress: Type.Optional(Type.Number({ minimum: 0 })),
+    title: Type.Optional(Type.String({ maxLength: 500 })),
+    posterPath: Type.Optional(Type.String({ maxLength: 500 })),
+    backdropPath: Type.Optional(Type.String({ maxLength: 500 })),
   });
   
   type StartSessionType = { Body: Static<typeof StartSessionBodySchema> };
@@ -48,7 +51,7 @@ const userRoutes: FastifyPluginAsync = async (f) => {
   }, async (request, reply) => {
     try {
       const { user } = request as unknown as AuthProps;
-      const { contentId, contentType, initialProgress } = request.body;
+      const { contentId, contentType, initialProgress, title, posterPath, backdropPath } = request.body;
 
       // Check for existing active session
       const existingSession = await userSessionService.getActiveSession(user.id, contentId);
@@ -57,12 +60,47 @@ const userRoutes: FastifyPluginAsync = async (f) => {
         return ResponseHandler.success(reply, existingSession, 200);
       }
 
+      // Check watch history to resume progress if not provided or 0
+      let startProgress = initialProgress || 0;
+      if (!startProgress) {
+        try {
+          const { data: historyEntry } = await getDb()
+            .from('watch_history')
+            .select('watched_duration')
+            .eq('user_id', user.id)
+            .eq('content_id', contentId)
+            .maybeSingle();
+          if (historyEntry) {
+            startProgress = historyEntry.watched_duration || 0;
+          }
+        } catch (historyErr) {
+          logger.warn('Failed to fetch previous progress from watch history:', historyErr);
+        }
+      }
+
       const session = await userSessionService.createSession({
         userId: user.id,
         contentId,
         contentType,
-        ...(initialProgress ? { initialProgress } : {})
+        initialProgress: startProgress
       });
+
+      // Immediately create/update watch_history so this item appears in Continue Watching
+      try {
+        await watchHistoryService.updateWatchHistory({
+          userId: user.id,
+          contentId,
+          contentType,
+          watchedDuration: startProgress || 0,
+          totalDuration: 0,
+          watchSessionId: session.id,
+          title,
+          posterPath,
+          backdropPath,
+        });
+      } catch (historyErr) {
+        logger.warn('Failed to create watch history on session start:', historyErr);
+      }
 
       // Cache session in Redis for quick access (optional)
       try {
@@ -74,10 +112,8 @@ const userRoutes: FastifyPluginAsync = async (f) => {
         );
       } catch (cacheError) {
         logger.warn('Failed to cache session in Redis:', cacheError);
-        // Continue without caching
       }
 
-      // Track session start event (optional)
       posthogService.track('user_session_started', {
         contentId,
         contentType
@@ -356,7 +392,8 @@ const userRoutes: FastifyPluginAsync = async (f) => {
         .from('continue_watching')
         .select('*')
         .eq('user_id', user.id)
-        .limit(limit || 10);
+        .order('last_watched', { ascending: false })
+        .limit(limit || 20);
 
       if (error) {
         throw new Error(`Failed to fetch continue watching: ${error.message}`);

@@ -155,6 +155,10 @@ export const TRAKT_API_URL = env.TRAKT_API_URL || 'https://api.trakt.tv';
 export const TRAKT_CLIENT_ID = env.TRAKT_CLIENT_ID || '';
 export const TRAKT_CLIENT_SECRET = env.TRAKT_CLIENT_SECRET || '';
 
+export const WATCHMODE_API_KEY = env.WATCHMODE_API_KEY || '';
+export const FIRECRAWL_API_KEY = env.FIRECRAWL_API_KEY || '';
+
+
 // =================================================================
 // MONITORING & ANALYTICS
 // =================================================================

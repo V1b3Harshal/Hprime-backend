@@ -329,21 +329,23 @@ class PlaylistService {
     // Verify ownership
     const { data: pl } = await this.db()
       .from('user_playlists')
-      .select('id')
+      .select('id, is_system')
       .eq('id', playlistId)
       .eq('user_id', userId)
       .single();
 
     if (!pl) throw new Error('Playlist not found');
 
-    // Enforce 10-item limit
-    const { count } = await this.db()
-      .from('user_playlist_items')
-      .select('*', { count: 'exact', head: true })
-      .eq('playlist_id', playlistId);
+    // Enforce 10-item limit only for non-system playlists
+    if (!pl.is_system) {
+      const { count } = await this.db()
+        .from('user_playlist_items')
+        .select('*', { count: 'exact', head: true })
+        .eq('playlist_id', playlistId);
 
-    if ((count ?? 0) >= 10) {
-      throw new Error('ITEM_LIMIT: Playlists can hold a maximum of 10 items.');
+      if ((count ?? 0) >= 10) {
+        throw new Error('ITEM_LIMIT: Playlists can hold a maximum of 10 items.');
+      }
     }
 
     // Position = end of list

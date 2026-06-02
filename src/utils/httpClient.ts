@@ -74,6 +74,7 @@ httpClient.interceptors.request.use(async (config) => {
 
                 // Clear baseURL since we constructed absolute URL
                 delete config.baseURL;
+                config.params = {};
 
                 // Set Host header
                 config.headers['Host'] = 'api.themoviedb.org';
