@@ -49,12 +49,12 @@ export class StreamingChartsService {
   }
 
   /**
-   * Resolves a scraped title to a TMDB ID.
+   * Resolves a scraped title to a TMDB ID using multi-fallback strategy.
    * Utilizes the scraped_title_mappings cache to avoid duplicate API searches.
    */
   public async resolveTmdbId(title: string, mediaType: 'movie' | 'tv'): Promise<number | null> {
     try {
-      // 1. Check database cache
+      // 1. Check database cache (only hit if it resolved to a non-null ID)
       const { data: cached, error: cacheError } = await this.db()
         .from('scraped_title_mappings')
         .select('tmdb_id')
@@ -65,7 +65,7 @@ export class StreamingChartsService {
         logger.warn(`Error querying title mapping cache for "${title}": ${cacheError.message}`);
       }
 
-      if (cached) {
+      if (cached && cached.tmdb_id !== null) {
         logger.info(`🎯 Cache Hit: Resolved "${title}" -> TMDB ID ${cached.tmdb_id}`);
         return cached.tmdb_id;
       }
@@ -76,34 +76,64 @@ export class StreamingChartsService {
         return null;
       }
 
-      const searchType = mediaType === 'tv' ? 'tv' : 'movie';
-      logger.info(`🔍 Cache Miss: Searching TMDB for "${title}" (${searchType})`);
-      
-      const response = await httpClient.get(`${TMDB_API_URL}/search/${searchType}`, {
-        params: {
-          api_key: TMDB_API_KEY,
-          query: title,
-        },
-      });
+      const otherType = mediaType === 'movie' ? 'tv' : 'movie';
+      const searchStrategies: { queryStr: string; type: 'movie' | 'tv'; label: string }[] = [];
 
-      const results = response.data?.results;
-      if (!results || results.length === 0) {
-        logger.warn(`❌ No TMDB search results found for "${title}"`);
-        
-        // Save null to avoid repeatedly searching for invalid/unmappable titles
-        await this.db().from('scraped_title_mappings').upsert({
-          scraped_title: title,
-          tmdb_id: null,
-          media_type: mediaType,
-        }, { onConflict: 'scraped_title' });
+      // Strategy 1: Exact search with scraped media type
+      searchStrategies.push({ queryStr: title, type: mediaType, label: 'scraped exact' });
 
-        return null;
+      // Strategy 2: Exact search with cross-type (movie/tv mixups are common)
+      searchStrategies.push({ queryStr: title, type: otherType, label: 'cross-type exact' });
+
+      // Strategy 3: Clean colon subtitle (e.g. "Tom Clancy's Jack Ryan: Ghost War" -> "Tom Clancy's Jack Ryan")
+      if (title.includes(':')) {
+        const cleanColon = title.split(':')[0].trim();
+        if (cleanColon) {
+          searchStrategies.push({ queryStr: cleanColon, type: mediaType, label: 'clean colon exact' });
+          searchStrategies.push({ queryStr: cleanColon, type: otherType, label: 'clean colon cross-type' });
+        }
       }
 
-      const tmdbId = results[0].id;
-      logger.info(`✅ TMDB Match found for "${title}": ID ${tmdbId}`);
+      // Strategy 4: Clean sequel number suffixes (e.g. "Kaalidas 2" -> "Kaalidas")
+      const trailingNumberMatch = title.match(/^(.*?)\s+\d+$/);
+      if (trailingNumberMatch && trailingNumberMatch[1]) {
+        const cleanNumber = trailingNumberMatch[1].trim();
+        searchStrategies.push({ queryStr: cleanNumber, type: mediaType, label: 'clean sequel number exact' });
+        searchStrategies.push({ queryStr: cleanNumber, type: otherType, label: 'clean sequel number cross-type' });
+      }
 
-      // 3. Cache the mapping
+      // Strategy 5: Clean parentheses (e.g. "Movie Title (2024)" -> "Movie Title")
+      if (title.includes('(')) {
+        const cleanParen = title.replace(/\(.*?\)/g, '').trim();
+        if (cleanParen) {
+          searchStrategies.push({ queryStr: cleanParen, type: mediaType, label: 'clean parentheses exact' });
+          searchStrategies.push({ queryStr: cleanParen, type: otherType, label: 'clean parentheses cross-type' });
+        }
+      }
+
+      let tmdbId: number | null = null;
+      for (const strat of searchStrategies) {
+        logger.info(`🔍 TMDB Search Attempt [${strat.label}] for "${strat.queryStr}" (${strat.type})`);
+        try {
+          const response = await httpClient.get(`${TMDB_API_URL}/search/${strat.type}`, {
+            params: {
+              api_key: TMDB_API_KEY,
+              query: strat.queryStr,
+            },
+          });
+
+          const results = response.data?.results;
+          if (results && results.length > 0) {
+            tmdbId = results[0].id;
+            logger.info(`✅ Match found via [${strat.label}] for "${title}" -> Resolved to "${results[0].title || results[0].name}" (ID: ${tmdbId})`);
+            break;
+          }
+        } catch (searchError: any) {
+          logger.warn(`Search strategy [${strat.label}] failed: ${searchError.message || searchError}`);
+        }
+      }
+
+      // 3. Cache the result (even if null, to avoid constant hammering, but we will retry if we change logic)
       await this.db().from('scraped_title_mappings').upsert({
         scraped_title: title,
         tmdb_id: tmdbId,
