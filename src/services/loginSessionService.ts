@@ -48,10 +48,10 @@ class LoginSessionService {
             // BUT keeps history clean.
             // ... (Logic removed to enforce Strict Token uniqueness) ...
 
-            // 3. Create new tracking entry
+            // 3. Create new tracking entry (using upsert to prevent race condition constraints)
             const { error } = await this.getDb()
                 .from('login_sessions')
-                .insert({
+                .upsert({
                     user_id: userId,
                     supabase_session_id: supabaseSessionId,
                     device_info: deviceInfo || 'Unknown Device',
@@ -61,7 +61,7 @@ class LoginSessionService {
                     is_active: true,
                     ...(fingerprintHash ? { fingerprint_hash: fingerprintHash } : {}),
                     ...(ipIntel && Object.keys(ipIntel).length > 0 ? { ip_intel: ipIntel } : {})
-                });
+                }, { onConflict: 'supabase_session_id' });
 
             if (error) throw error;
         } catch (error) {

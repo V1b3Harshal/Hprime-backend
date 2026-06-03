@@ -37,6 +37,7 @@ export async function verifyTurnstile(token: string | undefined, origin?: string
         const formData = new URLSearchParams();
         formData.append('secret', secretKey);
         formData.append('response', token);
+        // Optional: you can pass the remoteip or idempotency_key if desired.
 
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 5000); // Fail fast in 5 seconds
@@ -50,11 +51,11 @@ export async function verifyTurnstile(token: string | undefined, origin?: string
 
         const outcome = await result.json();
         if (!outcome.success) {
-            logger.warn(`Turnstile verification rejected: ${JSON.stringify(outcome)}`);
+            logger.warn(`Turnstile verification rejected for token (first 10 chars): ${token.substring(0, 10)}... Error codes: ${JSON.stringify(outcome['error-codes'] || [])} Full outcome: ${JSON.stringify(outcome)}`);
         }
         return !!outcome.success;
     } catch (err) {
-        logger.error('Turnstile verification failed:', err);
+        logger.error('Turnstile verification failed (Network/Timeout):', err);
         return false;
     }
 }
