@@ -242,9 +242,7 @@ class UserProfileService {
     }
   }
 
-  /**
-   * Delete user profile
-   */
+
   async deleteProfile(userId: string): Promise<boolean> {
     try {
       const { error } = await this.getDb()
