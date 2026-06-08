@@ -9,6 +9,7 @@ import { createSafeErrorResponse, logErrorWithDetails } from '../utils/errorHand
 import { logger } from '../utils/logger';
 import { posthogService } from '../config/posthog';
 import { getRedisClient, RedisKeys } from '../config/redis';
+import { getSupabaseServiceClient } from '../config/supabase';
 import { getDb } from '../config/database';
 import { ResponseHandler } from '../utils/responseHandler';
 import { loginSessionService } from '../services/loginSessionService';
@@ -101,6 +102,24 @@ const userRoutes: FastifyPluginAsync = async (f) => {
       } catch (historyErr) {
         logger.warn('Failed to create watch history on session start:', historyErr);
       }
+
+      // Check if it's first media play
+      (async () => {
+        try {
+            const db = getDb();
+            const { count } = await db.from('watch_history').select('*', { count: 'exact', head: true }).eq('user_id', user.id);
+            if (count === 1) { // They just started their first session
+                await getSupabaseServiceClient().from('admin_notifications').insert({
+                    type: 'activity',
+                    title: 'First Media Play',
+                    message: `User ${user.id} started watching: ${title || contentId}`,
+                    link: `/users`
+                });
+            }
+        } catch (e) {
+            logger.warn('Failed to check first media play for admin alert:', e);
+        }
+      })();
 
       // Cache session in Redis for quick access (optional)
       try {

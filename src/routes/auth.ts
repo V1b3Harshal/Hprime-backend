@@ -205,11 +205,22 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
             watch_preferences: {},
             banned: false
           });
-          
           if (insertError) {
               logger.warn(`Supabase insert error for user_profile ${data.user.id}:`, insertError);
           } else {
               logger.info(`Created user_profile for ${data.user.id}`);
+              
+              // Trigger Admin Notification
+              try {
+                await getSupabaseServiceClient().from('admin_notifications').insert({
+                    type: 'signup',
+                    title: 'New User Signup',
+                    message: `${email} has just registered.`,
+                    link: '/users'
+                });
+              } catch (notifyError) {
+                  logger.error('Failed to create admin notification for signup', notifyError);
+              }
           }
         } catch (profileError) {
           logger.warn(`Failed to create user_profile for ${data.user.id}:`, profileError);

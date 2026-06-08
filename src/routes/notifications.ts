@@ -4,6 +4,7 @@ import { posthogService } from '../config/posthog';
 import { createSafeErrorResponse, logErrorWithDetails } from '../utils/errorHandler';
 import { logger } from '../utils/logger';
 import { getFirebaseMessaging } from '../config/firebase';
+import { getSupabaseServiceClient } from '../config/supabase';
 import { authMiddleware } from '../middleware/auth';
 
 
@@ -134,57 +135,64 @@ const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       const { contentId, contentType, title, description, posterUrl, targetUsers } = request.body as any;
 
-      const notification: any = {
-        title: `New ${contentType === 'tv' ? 'TV Series' : 'Movie'} Available!`,
-        body: `${title} is now available to watch${description ? ': ' + description : '!'}`,
-        data: {
-          type: 'new_content',
+      const payload = {
+          title: `New ${contentType === 'tv' ? 'TV Series' : 'Movie'} Available!`,
+          body: `${title} is now available to watch${description ? ': ' + description : '!'}`,
           contentId,
           contentType,
           posterUrl: posterUrl || '',
           timestamp: new Date().toISOString()
-        },
-        imageUrl: posterUrl
       };
 
-      let result;
+      const supabaseAdmin = getSupabaseServiceClient();
 
       if (targetUsers && targetUsers.length > 0) {
-        // Topic-based bulk send for simplicity in this version
-        const promises = targetUsers.map((uid: string) =>
-          firebaseService.sendNotificationToTopic(`user_${uid}`, notification)
+        const promises = targetUsers.map((uid: string) => 
+            supabaseAdmin.channel('global-notifications').send({
+                type: 'broadcast',
+                event: 'content-available',
+                payload: { ...payload, topic: 'single', userId: uid }
+            })
         );
         await Promise.all(promises);
-        result = { success: true, id: 'bulk-send' };
       } else {
-        // Send to all users (topic)
-        result = await firebaseService.sendNotificationToTopic('all_users', notification);
+        await supabaseAdmin.channel('global-notifications').send({
+            type: 'broadcast',
+            event: 'content-available',
+            payload: { ...payload, topic: 'all_users' }
+        });
+        
+        try {
+            const { getFirebaseMessaging } = await import('../config/firebase');
+            const messaging = getFirebaseMessaging();
+            if (messaging) {
+                await messaging.send({
+                    topic: 'all_users',
+                    notification: { title: payload.title, body: payload.body },
+                    data: { contentType, contentId }
+                });
+            }
+        } catch (e) {
+            logger.warn('FCM broadcast skipped/failed:', (e as Error).message);
+        }
       }
 
-      if (result.success) {
-        posthogService.track('content_notification_sent', {
-          contentId,
-          contentType,
-          title,
-          targetUsersCount: targetUsers?.length || 'all',
-          notificationId: result.id,
-          timestamp: new Date().toISOString()
-        });
+      posthogService.track('content_notification_sent', {
+        contentId,
+        contentType,
+        title,
+        targetUsersCount: targetUsers?.length || 'all',
+        provider: 'native',
+        timestamp: new Date().toISOString()
+      });
 
-        return {
-          success: true,
-          message: 'Content notification sent successfully',
-          id: result.id,
-          recipients: targetUsers?.length || 'all'
-        };
-      } else {
-        return reply.code(500).send({
-          success: false,
-          error: result.error || 'Failed to send notification'
-        });
-      }
+      return {
+        success: true,
+        message: 'Content notification triggered successfully natively',
+        recipients: targetUsers?.length || 'all'
+      };
     } catch (error) {
-      logErrorWithDetails(error, { context: 'Send content notification' });
+      logErrorWithDetails(error, { context: 'Send content notification (Novu)' });
       const safeError = createSafeErrorResponse(error);
       return reply.code(safeError.statusCode).send(safeError);
     }
@@ -304,6 +312,110 @@ const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
       };
     } catch (error) {
       logErrorWithDetails(error, { context: 'Get unified notifications' });
+      const safeError = createSafeErrorResponse(error);
+      return reply.code(safeError.statusCode).send(safeError);
+    }
+  });
+  // ==========================================
+  // PENDING SURVEY CHECK
+  // ==========================================
+  fastify.get('/pending-survey', { preHandler: [authMiddleware] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = (request as any).user;
+      if (!user) {
+        return reply.code(401).send({ error: 'Unauthorized' });
+      }
+
+      const { getSupabaseServiceClient: getAdmin } = await import('../config/supabase');
+      const supabaseAdmin = getAdmin();
+
+      // 1. Get user profile to check behavioral tags
+      const { data: profile, error: profileError } = await supabaseAdmin
+        .from('user_profiles')
+        .select('behavioral_tags')
+        .eq('user_id', user.id)
+        .single();
+
+      if (profileError || !profile) {
+        return { success: true, data: null };
+      }
+
+      const userTags = profile.behavioral_tags || [];
+
+      // 2. Find an active survey that matches the user's tags
+      // and that the user hasn't already responded to
+      const { data: surveys, error: surveysError } = await supabaseAdmin
+        .from('surveys')
+        .select('*')
+        .eq('is_active', true);
+
+      if (surveysError || !surveys || surveys.length === 0) {
+        return { success: true, data: null };
+      }
+
+      // Filter surveys where target_tags overlap with userTags
+      const matchingSurveys = surveys.filter(survey => {
+        const targetTags = survey.target_tags || [];
+        if (targetTags.length === 0) return true; // Global survey
+        return targetTags.some((tag: string) => userTags.includes(tag));
+      });
+
+      if (matchingSurveys.length === 0) {
+        return { success: true, data: null };
+      }
+
+      // 3. Check if user already responded to the highest priority survey
+      // For now, just take the first matching survey
+      for (const survey of matchingSurveys) {
+        const { data: responses, error: responseError } = await supabaseAdmin
+          .from('survey_responses')
+          .select('id')
+          .eq('survey_id', survey.id)
+          .eq('user_id', user.id)
+          .limit(1);
+
+        if (!responseError && (!responses || responses.length === 0)) {
+          // User hasn't responded to this survey yet
+          return {
+            success: true,
+            data: survey
+          };
+        }
+      }
+
+      return { success: true, data: null };
+    } catch (error) {
+      logErrorWithDetails(error, { context: 'Get pending survey' });
+      const safeError = createSafeErrorResponse(error);
+      return reply.code(safeError.statusCode).send(safeError);
+    }
+  });
+
+  fastify.post('/survey-response', { preHandler: [authMiddleware] }, async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const user = (request as any).user;
+      if (!user) {
+        return reply.code(401).send({ error: 'Unauthorized' });
+      }
+
+      const { survey_id, answers, skipped } = request.body as any;
+      const { getSupabaseServiceClient: getAdmin } = await import('../config/supabase');
+      const supabaseAdmin = getAdmin();
+
+      const { error } = await supabaseAdmin
+        .from('survey_responses')
+        .insert({
+          survey_id,
+          user_id: user.id,
+          answers,
+          skipped: skipped || false
+        });
+
+      if (error) throw error;
+
+      return { success: true };
+    } catch (error) {
+      logErrorWithDetails(error, { context: 'Submit survey response' });
       const safeError = createSafeErrorResponse(error);
       return reply.code(safeError.statusCode).send(safeError);
     }

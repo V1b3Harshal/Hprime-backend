@@ -22,16 +22,18 @@ export const sanitizeError = (error: unknown): string => {
   return 'An unexpected error occurred';
 };
 
-export const createSafeErrorResponse = (error: unknown, statusCode: number = 500) => {
+export const createSafeErrorResponse = (error: unknown, defaultStatusCode: number = 500) => {
   const sanitizedError = sanitizeError(error);
+
+  const statusCode = (error as any)?.statusCode || defaultStatusCode;
 
   // Don't expose stack traces in production
   const isProduction = process.env.NODE_ENV === 'production';
 
   return {
     statusCode,
-    error: isProduction ? 'Internal Server Error' : sanitizedError,
-    message: isProduction ? 'Something went wrong' : sanitizedError,
+    error: isProduction && statusCode >= 500 ? 'Internal Server Error' : sanitizedError,
+    message: isProduction && statusCode >= 500 ? 'Something went wrong' : sanitizedError,
     ...(isProduction ? {} : { timestamp: new Date().toISOString() }),
   };
 };
@@ -70,16 +72,20 @@ export const logErrorWithDetails = (error: unknown, context?: Record<string, unk
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { userActivityService } = require('../services/userActivityService');
     const typedContext = context as { user?: { id?: string }, userId?: string, url?: string, method?: string } | undefined;
-    const userId = typedContext?.user?.id || typedContext?.userId || 'system';
+    const userId = typedContext?.user?.id || typedContext?.userId;
     const path = typedContext?.url || 'internal';
     const method = typedContext?.method || '';
 
-    userActivityService.logActivity(userId, path, 'ERROR', {
-      method,
-      error: error instanceof Error ? error.message : String(error),
-      context,
-      stack: error instanceof Error ? error.stack : undefined
-    }).catch((e: unknown) => console.error('Failed to log error to activity service:', e));
+    // Only log if we have a valid UUID to prevent activity_logs_user_id_fkey constraint violations
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    if (userId && uuidRegex.test(userId)) {
+      userActivityService.logActivity(userId, path, 'ERROR', {
+        method,
+        error: error instanceof Error ? error.message : String(error),
+        context,
+        stack: error instanceof Error ? error.stack : undefined
+      }).catch((e: unknown) => console.error('Failed to log error to activity service:', e));
+    }
   } catch (e) {
     // Ignore logging errors
   }

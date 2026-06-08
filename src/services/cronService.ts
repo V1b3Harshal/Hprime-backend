@@ -40,7 +40,33 @@ export class CronService {
             }
         });
 
-        logger.info('Cron Service Initialized. Jobs scheduled: [Supabase Keep-Alive]');
+        // 2. Clean old admin notifications (Runs every day at 3:00 AM)
+        cron.schedule('0 3 * * *', async () => {
+            logger.info('🧹 Running Admin Notifications Auto-cleanup...');
+            try {
+                // Need to import getSupabaseServiceClient or just require it
+                const { getSupabaseServiceClient } = require('../config/supabase');
+                const supabaseAdmin = getSupabaseServiceClient();
+                
+                const thirtyDaysAgo = new Date();
+                thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+                
+                const { error, count } = await supabaseAdmin
+                    .from('admin_notifications')
+                    .delete({ count: 'exact' })
+                    .lt('created_at', thirtyDaysAgo.toISOString());
+                    
+                if (error) {
+                    logger.error('Failed to clean old admin notifications:', error.message);
+                } else {
+                    logger.info(`✅ Cleaned up old admin notifications. Removed: ${count || 0}`);
+                }
+            } catch (error) {
+                logger.error('Auto-cleanup process failed:', error);
+            }
+        });
+
+        logger.info('Cron Service Initialized. Jobs scheduled: [Supabase Keep-Alive, Admin Alerts Cleanup]');
     }
 }
 

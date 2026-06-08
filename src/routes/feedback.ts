@@ -54,6 +54,18 @@ const feedbackRoutes: FastifyPluginAsync = async (fastify) => {
 
             if (error) throw error;
 
+            // Trigger Admin Notification
+            try {
+                await supabaseAdmin.from('admin_notifications').insert({
+                    type: 'feedback',
+                    title: 'New Feedback Submitted',
+                    message: `A user submitted a new ${body.category} feedback.`,
+                    link: '/feedback'
+                });
+            } catch (notifyError) {
+                logger.error('Failed to create admin notification for feedback', notifyError);
+            }
+
             logger.info(`Feedback received from ${userId || 'anonymous'}: ${body.category}`);
             return ResponseHandler.success(reply, { message: 'Feedback submitted successfully', id: data.id });
         } catch (error: unknown) {

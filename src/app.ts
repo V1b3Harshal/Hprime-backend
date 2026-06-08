@@ -105,7 +105,26 @@ export class App {
             timeWindow: this.config.rateLimit.windowMs,
             skip: (request: FastifyRequest) => {
                 // Skip rate limiting for internal API calls
-                return request.headers['x-internal-key'] === process.env.INTERNAL_API_KEY;
+                if (request.headers['x-internal-key'] === process.env.INTERNAL_API_KEY) {
+                    return true;
+                }
+                
+                // BYPASS for Admin Users (fast JWT decode — no network call)
+                const authHeader = request.headers.authorization;
+                if (authHeader && authHeader.startsWith('Bearer ')) {
+                    try {
+                        const token = authHeader.split(' ')[1];
+                        const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
+                        const isAdmin = payload?.user_metadata?.role === 'admin' || payload?.app_metadata?.role === 'admin';
+                        if (isAdmin) {
+                            return true; // Skip rate limiting for admins
+                        }
+                    } catch {
+                        // Continue to normal rate limiting if JWT decode fails
+                    }
+                }
+                
+                return false;
             },
             // Add per-user rate limiting hook
             onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
