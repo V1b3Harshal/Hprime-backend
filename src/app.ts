@@ -109,20 +109,8 @@ export class App {
                     return true;
                 }
                 
-                // BYPASS for Admin Users (fast JWT decode — no network call)
-                const authHeader = request.headers.authorization;
-                if (authHeader && authHeader.startsWith('Bearer ')) {
-                    try {
-                        const token = authHeader.split(' ')[1];
-                        const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
-                        const isAdmin = payload?.user_metadata?.role === 'admin' || payload?.app_metadata?.role === 'admin';
-                        if (isAdmin) {
-                            return true; // Skip rate limiting for admins
-                        }
-                    } catch {
-                        // Continue to normal rate limiting if JWT decode fails
-                    }
-                }
+                // Admin rate limit bypass removed due to insecure fast-jwt parsing.
+                // Admins are now subject to global rate limits unless using an internal API key.
                 
                 return false;
             },
@@ -133,20 +121,8 @@ export class App {
                     return;
                 }
 
-                // BYPASS for Admin Users (fast JWT decode — no network call)
-                const authHeader = request.headers.authorization;
-                if (authHeader && authHeader.startsWith('Bearer ')) {
-                    try {
-                        const token = authHeader.split(' ')[1];
-                        const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
-                        const isAdmin = payload?.user_metadata?.role === 'admin' || payload?.app_metadata?.role === 'admin';
-                        if (isAdmin) {
-                            return; // Skip rate limiting for admins
-                        }
-                    } catch {
-                        // Continue to normal rate limiting if JWT decode fails
-                    }
-                }
+                // Admin rate limit bypass removed due to insecure fast-jwt parsing.
+                // Admins are now subject to per-user rate limits.
 
                 // Get user identifier (IP address as fallback, or user ID if authenticated)
                 const userId = ((request as unknown) as { user?: { id?: string, userId?: string } }).user?.id || ((request as unknown) as { user?: { id?: string, userId?: string } }).user?.userId || request.ip || 'anonymous';
@@ -238,18 +214,23 @@ export class App {
             //    Only add app-specific headers here.
             securityService.addSecurityHeaders(request, reply);
 
-            // 3. Fast Admin Check (JWT decode, no DB hit)
-            let isAdmin = false;
-            const authHeader = request.headers.authorization;
-            if (authHeader && authHeader.startsWith('Bearer ')) {
-                try {
-                    const token = authHeader.split(' ')[1];
-                    const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64').toString());
-                    isAdmin = payload?.user_metadata?.role === 'admin' || payload?.app_metadata?.role === 'admin';
-                } catch (e) {
-                    // ignore decode errors
+            // 3. Defer Admin Check (Do NOT use insecure fast-jwt parsing)
+            // We will only perform the secure DB check if maintenance mode or an IP block forces it.
+            let securelyVerifiedIsAdmin: boolean | null = null;
+            const verifyAdminSecurely = async () => {
+                if (securelyVerifiedIsAdmin !== null) return securelyVerifiedIsAdmin;
+                const authHeader = request.headers.authorization;
+                if (authHeader && authHeader.startsWith('Bearer ')) {
+                    try {
+                        const token = authHeader.split(' ')[1];
+                        const { data: { user } } = await getSupabase()!.auth.getUser(token);
+                        securelyVerifiedIsAdmin = user?.user_metadata?.role === 'admin' || user?.app_metadata?.role === 'admin';
+                        return securelyVerifiedIsAdmin;
+                    } catch { /* ignore */ }
                 }
-            }
+                securelyVerifiedIsAdmin = false;
+                return false;
+            };
 
             // 4. Maintenance Mode Check
             if (!isBypass) {
@@ -270,14 +251,17 @@ export class App {
                             };
                         }
 
-                        if (maintenanceCache.enabled && !isAdmin) {
-                            return reply.code(503).send({
-                                success: false,
-                                error: {
-                                    code: 'MAINTENANCE_MODE',
-                                    message: 'System is currently undergoing maintenance. Please try again later.'
-                                }
-                            });
+                        if (maintenanceCache.enabled) {
+                            const isAdmin = await verifyAdminSecurely();
+                            if (!isAdmin) {
+                                return reply.code(503).send({
+                                    success: false,
+                                    error: {
+                                        code: 'MAINTENANCE_MODE',
+                                        message: 'System is currently undergoing maintenance. Please try again later.'
+                                    }
+                                });
+                            }
                         }
                     }
                 } catch (error) {
@@ -303,18 +287,21 @@ export class App {
             }
 
             // 6. Check IP security
-            const ipCheck = securityService.checkIPSecurity(request, isAdmin);
+            const ipCheck = securityService.checkIPSecurity(request, false); // initially pass false for isAdmin
             if (!ipCheck.allowed) {
-                securityService.logSecurityEvent('ip_blocked', {
-                    reason: ipCheck.reason,
-                    ip: request.ip
-                }, request);
+                const isAdmin = await verifyAdminSecurely();
+                if (!isAdmin) {
+                    securityService.logSecurityEvent('ip_blocked', {
+                        reason: ipCheck.reason,
+                        ip: request.ip
+                    }, request);
 
-                return reply.code(403).send({
-                    statusCode: 403,
-                    error: 'Forbidden',
-                    message: ipCheck.reason || 'IP blocked'
-                });
+                    return reply.code(403).send({
+                        statusCode: 403,
+                        error: 'Forbidden',
+                        message: ipCheck.reason || 'IP blocked'
+                    });
+                }
             }
         });
 
