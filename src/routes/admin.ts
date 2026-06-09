@@ -849,9 +849,41 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
         }
 
         try {
-            // Delete in order: sessions, history, profile
-            await db.from('user_sessions').delete().eq('user_id', id);
-            await db.from('watch_history').delete().eq('user_id', id);
+            // Clean up avatar from ImageKit before deleting profile
+            const { data: profile } = await db.from('user_profiles').select('avatar').eq('user_id', id).single();
+            if (profile?.avatar) {
+                try {
+                    const { imageKitService } = await import('../config/imagekit');
+                    await imageKitService.deleteImageByUrl(profile.avatar);
+                } catch (err) {
+                    logger.warn('Failed to delete avatar during admin user deletion:', err);
+                }
+            }
+
+            // Delete all associated user data across all tables
+            const tablesToDeleteFrom = [
+                'pending_emails',
+                'admin_alerts',
+                'device_tokens',
+                'survey_responses',
+                'feedback',
+                'login_sessions',
+                'user_favorites',
+                'notifications',
+                'continue_watching',
+                'user_activity',
+                'ai_activity_log',
+                'activity_logs',
+                'user_playlists',
+                'user_sessions',
+                'watch_history'
+            ];
+
+            await Promise.all(
+                tablesToDeleteFrom.map(table => db.from(table).delete().eq('user_id', id))
+            );
+
+            // Finally delete the user profile
             await db.from('user_profiles').delete().eq('user_id', id);
 
             // Also remove from Supabase Auth

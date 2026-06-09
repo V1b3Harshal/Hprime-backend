@@ -10,6 +10,7 @@ import sharp from 'sharp';
 export interface UserProfile {
   id: string;
   userId: string;
+  username?: string;
   displayName?: string;
   avatar?: string;
   bio?: string;
@@ -44,6 +45,7 @@ export interface WatchPreferences {
 }
 
 export interface UpdateProfileData {
+  username?: string;
   displayName?: string;
   avatar?: string;
   bio?: string;
@@ -181,6 +183,10 @@ class UserProfileService {
         // No-op if same
       }
 
+      if (data.username && data.username !== currentProfile.username) {
+         updatePayload.username = data.username.toLowerCase();
+      }
+
       if (data.avatar) updatePayload.avatar = data.avatar;
       if (data.bio) updatePayload.bio = data.bio;
 
@@ -210,6 +216,9 @@ class UserProfileService {
         .single();
 
       if (error) {
+        if (error.code === '23505' && error.message.includes('username')) {
+           throw new Error('VALIDATION_ERROR: This username is already taken. Please choose another one.');
+        }
         throw new Error(`Failed to update user profile: ${error.message}`);
       }
 
@@ -245,6 +254,16 @@ class UserProfileService {
 
   async deleteProfile(userId: string): Promise<boolean> {
     try {
+      // 1. Clean up avatar from ImageKit if it exists
+      try {
+        const profile = await this.getProfile(userId);
+        if (profile?.avatar) {
+          await imageKitService.deleteImageByUrl(profile.avatar);
+        }
+      } catch (err) {
+        logger.warn('Failed to delete avatar during profile deletion:', err);
+      }
+
       const { error } = await this.getDb()
         .from('user_profiles')
         .delete()
@@ -510,6 +529,7 @@ class UserProfileService {
   private mapDbToProfile(dbProfile: {
     id: string;
     user_id: string;
+    username?: string;
     display_name?: string;
     avatar?: string;
     bio?: string;
@@ -526,6 +546,7 @@ class UserProfileService {
       createdAt: new Date(dbProfile.created_at),
       updatedAt: new Date(dbProfile.updated_at)
     };
+    if (dbProfile.username !== undefined) profile.username = dbProfile.username;
     if (dbProfile.display_name !== undefined) profile.displayName = dbProfile.display_name;
     if (dbProfile.avatar !== undefined) profile.avatar = dbProfile.avatar;
     if (dbProfile.bio !== undefined) profile.bio = dbProfile.bio;

@@ -568,18 +568,21 @@ const userRoutes: FastifyPluginAsync = async (f) => {
       const profile = await userProfileService.getOrCreateProfile(user.id);
 
       const displayName = (profile.displayName ?? '').trim();
+      const username = (profile.username ?? '').trim();
 
       // "User" is the auto-generated default — treat it as not set
       // null / empty / single-char names are also treated as not set
       const hasRealName = displayName.length > 1 && displayName.toLowerCase() !== 'user';
+      const hasUsername = username.length >= 3;
 
       // A user who already has both a real name AND an avatar is definitely onboarded.
       // We only require a real name to pass — avatar is encouraged but not mandatory.
       return {
         success: true,
         data: {
-          needsOnboarding: !hasRealName,
+          needsOnboarding: !hasRealName || !hasUsername,
           profile: {
+            username: profile.username || null,
             displayName: profile.displayName || null,
             avatar: profile.avatar || null
           }
@@ -601,6 +604,7 @@ const userRoutes: FastifyPluginAsync = async (f) => {
   });
 
   const ProfileBodySchema = Type.Object({
+    username: Type.Optional(Type.String({ maxLength: 15, minLength: 3 })),
     displayName: Type.Optional(Type.String({ maxLength: 100 })),
     avatar: Type.Optional(Type.String({ maxLength: 500 })),
     bio: Type.Optional(Type.String({ maxLength: 500 })),
@@ -628,6 +632,13 @@ const userRoutes: FastifyPluginAsync = async (f) => {
           error: 'Too Many Requests',
           message: 'You can only change your name once every 14 days.'
         });
+      }
+      if (error instanceof Error && error.message.includes('VALIDATION_ERROR:')) {
+         return reply.code(400).send({
+            statusCode: 400,
+            error: 'Bad Request',
+            message: error.message.replace('VALIDATION_ERROR: ', '')
+         });
       }
       logErrorWithDetails(error, { context: 'Update user profile' });
       const safeError = createSafeErrorResponse(error);
