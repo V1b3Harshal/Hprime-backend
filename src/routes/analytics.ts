@@ -12,6 +12,34 @@ const analyticsRoutes: FastifyPluginAsync = async (fastify) => {
         delete request.headers['content-length'];
     });
 
+    // 1.5. Internal endpoint for provider logs (bypassing adblockers)
+    fastify.post('/provider-logs', async (request: FastifyRequest, reply: FastifyReply) => {
+        try {
+            const userId = (request as any).user?.id || '00000000-0000-0000-0000-000000000000';
+            const body = request.body as any;
+            
+            const { action, entity_type, entity_id, metadata } = body;
+            
+            if (!action) {
+                return reply.code(400).send({ error: 'Missing action' });
+            }
+
+            // Using userActivityService to log this error/ad event
+            // Note: userActivityService uses dynamic import to avoid circular deps if any
+            const { userActivityService } = await import('../services/userActivityService');
+            await userActivityService.logActivity(userId, '/video-player', action, {
+                entity_type,
+                entity_id,
+                ...metadata
+            });
+
+            return reply.send({ success: true });
+        } catch (error) {
+            logger.error('Failed to log provider event', error);
+            return reply.code(500).send({ error: 'Failed to log provider event' });
+        }
+    });
+
     // 2. Register a catch-all route with a custom handler
     fastify.all('/*', async (request: FastifyRequest, reply: FastifyReply) => {
         const path = (request.params as any)['*'] || '';
