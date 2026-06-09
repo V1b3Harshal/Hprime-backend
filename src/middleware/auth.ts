@@ -1,5 +1,5 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
-import { getSupabase } from '../config/supabase';
+import { getSupabase, getSupabaseServiceClient } from '../config/supabase';
 import { logger } from '../utils/logger';
 import { loginSessionService } from '../services/loginSessionService';
 import { ipIntelService } from '../services/ipIntelService';
@@ -90,13 +90,19 @@ export const authMiddleware = async (req: FastifyRequest, reply: FastifyReply) =
         // 2. [CRITICAL] Check Email Verification
         // Enforce only if explicitly required by environment
         if (process.env.REQUIRE_EMAIL_VERIFICATION === 'true' && !user.email_confirmed_at) {
-            logger.warn(`Unverified email access attempt by user: ${user.id} (${user.email})`);
-            return reply.code(403).send({
-                statusCode: 403,
-                error: 'Forbidden',
-                message: 'Email not verified. Please check your inbox for the verification link.',
-                code: 'EMAIL_NOT_VERIFIED'
-            });
+            // Token might be stale. Check latest DB status using service client.
+            const serviceClient = getSupabaseServiceClient();
+            const { data: dbUser } = await serviceClient.auth.admin.getUserById(user.id);
+            
+            if (!dbUser?.user?.email_confirmed_at) {
+                logger.warn(`Unverified email access attempt by user: ${user.id} (${user.email})`);
+                return reply.code(403).send({
+                    statusCode: 403,
+                    error: 'Forbidden',
+                    message: 'Email not verified. Please check your inbox for the verification link.',
+                    code: 'EMAIL_NOT_VERIFIED'
+                });
+            }
         }
 
         // Note: Ban check and maintenance mode check are handled globally 
