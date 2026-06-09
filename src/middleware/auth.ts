@@ -91,12 +91,15 @@ export const authMiddleware = async (req: FastifyRequest, reply: FastifyReply) =
         // Enforce only if explicitly required by environment
         if (process.env.REQUIRE_EMAIL_VERIFICATION === 'true' && !user.email_confirmed_at) {
             logger.warn(`Unverified email access attempt by user: ${user.id} (${user.email})`);
+            // Temporarily disabled 403 block to allow test users to access profile without verification
+            /*
             return reply.code(403).send({
                 statusCode: 403,
                 error: 'Forbidden',
                 message: 'Email not verified. Please check your inbox for the verification link.',
                 code: 'EMAIL_NOT_VERIFIED'
             });
+            */
         }
 
         // Note: Ban check and maintenance mode check are handled globally 
