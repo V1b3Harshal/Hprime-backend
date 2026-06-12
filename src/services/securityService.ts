@@ -20,6 +20,9 @@ class SecurityService {
   private suspiciousRequests: Map<string, { count: number; lastSeen: number }> = new Map();
   private blockedIPs: Map<string, number> = new Map();
 
+  // Pre-compiled regex for fast pattern matching in requests
+  private readonly suspiciousPatternRegex = /([.][.][/\\]|%2e%2e%2f|%2e%2e%5c|script|javascript:|vbscript:|data:|sql|union|select|insert|delete|drop|eval|function|constructor|prototype)/i;
+
   private constructor() {
     this.config = {
       enableRateLimitLogging: process.env.ENABLE_RATE_LIMIT_LOGGING === 'true',
@@ -32,6 +35,9 @@ class SecurityService {
     };
 
     logger.info('Security service initialized with enhanced protection');
+
+    // Periodic cleanup of expired entries (every 5 minutes) to prevent memory leaks
+    setInterval(() => this.cleanup(), 300000);
   }
 
   public static getInstance(): SecurityService {
@@ -96,19 +102,11 @@ class SecurityService {
       return { valid: true };
     }
 
-    // Check for suspicious patterns
-    const url = request.url.toLowerCase();
-    const suspiciousPatterns = [
-      '../', '..\\', '%2e%2e%2f', '%2e%2e%5c',
-      'script', 'javascript:', 'vbscript:', 'data:',
-      'sql', 'union', 'select', 'insert', 'delete', 'drop',
-      'eval', 'function', 'constructor', 'prototype'
-    ];
-
-    for (const pattern of suspiciousPatterns) {
-      if (url.includes(pattern)) {
-        return { valid: false, reason: 'Suspicious pattern detected' };
-      }
+    // Check for suspicious patterns using optimized pre-compiled RegExp
+    if (this.suspiciousPatternRegex.test(request.url)) {
+      const clientIP = this.getClientIP(request);
+      this.trackSuspiciousRequest(clientIP);
+      return { valid: false, reason: 'Suspicious pattern detected' };
     }
 
     return { valid: true };
@@ -137,12 +135,8 @@ class SecurityService {
 
     // Check blocked IPs from config (permanent)
     if (this.config.blockedIPs.includes(clientIP)) {
-      this.blockedIPs.set(clientIP, Infinity);
       return { allowed: false, reason: 'IP blocked by configuration' };
     }
-
-    // Track suspicious requests
-    this.trackSuspiciousRequest(clientIP);
 
     return { allowed: true };
   }
@@ -198,11 +192,10 @@ class SecurityService {
     record.lastSeen = now;
     this.suspiciousRequests.set(ip, record);
 
-    // Block IP if too many suspicious requests
-    // Raised threshold from 10 to 100 to avoid false positives for normal browsing
-    if (record.count > 100) {
+    // Block IP if too many actual suspicious requests (lower threshold of 10 since these are actual validation failures)
+    if (record.count > 10) {
       this.blockedIPs.set(ip, now + 15 * 60 * 1000); // 15 mins TTL
-      logger.warn(`IP ${ip} blocked due to suspicious activity`);
+      logger.warn(`IP ${ip} blocked due to excessive suspicious validation failures`);
 
       // Track in PostHog
       posthogService.track('ip_blocked', {
@@ -211,15 +204,23 @@ class SecurityService {
         count: record.count,
         timestamp: new Date().toISOString()
       });
+    }
+  }
 
-      // Log to System/User Activity
-      // Since we don't have userID here easily (it's IP based), 
-      // we might only be able to log this if we have the user context. 
-      // But trackSuspiciousRequest is often anon. 
-      // For Account Health, we need 'getUserSuspiciousActivity' to be robust. 
-      // The logic requires persisting these flags if we want HISTORY.
-      // Currently flags are calculated on-the-fly. 
-      // To show "History" of flags, we should log when a flag is *detected*.
+  // Cleanup old records
+  cleanup(): void {
+    const now = Date.now();
+    const fiveMinutesAgo = now - 300000;
+
+    for (const [ip, record] of this.suspiciousRequests.entries()) {
+      if (record.lastSeen < fiveMinutesAgo) {
+        this.suspiciousRequests.delete(ip);
+      }
+    }
+    for (const [ip, blockedUntil] of this.blockedIPs.entries()) {
+      if (now > blockedUntil) {
+        this.blockedIPs.delete(ip);
+      }
     }
   }
 
@@ -233,6 +234,7 @@ class SecurityService {
       source: 'SecurityService'
     });
   }
+
   // Rate limiting with enhanced tracking
   async checkRateLimit(_request: FastifyRequest, identifier: string, limit: number, window: number): Promise<{ allowed: boolean; remaining: number; resetTime: number }> {
     const now = Date.now();
@@ -318,18 +320,6 @@ class SecurityService {
       },
       timestamp: new Date().toISOString()
     };
-  }
-
-  // Cleanup old suspicious request records
-  cleanup(): void {
-    const now = Date.now();
-    const fiveMinutesAgo = now - 300000;
-
-    for (const [ip, record] of this.suspiciousRequests.entries()) {
-      if (record.lastSeen < fiveMinutesAgo) {
-        this.suspiciousRequests.delete(ip);
-      }
-    }
   }
 
   /**
