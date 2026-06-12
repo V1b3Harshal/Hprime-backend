@@ -117,13 +117,15 @@ class UserSessionService {
         throw new Error(`Failed to update session: ${error.message}`);
       }
 
-      // Track progress update
+      // Track progress update (disabled to conserve PostHog free tier event limits)
+      /*
       posthogService.track('session_progress_updated', {
         sessionId: data.sessionId,
         currentTime: data.currentTime,
         totalDuration: data.totalDuration,
         completionPercentage: Math.min(completionPercentage, 100)
       });
+      */
 
       logger.info('Session progress updated', {
         sessionId: data.sessionId,

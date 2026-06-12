@@ -144,7 +144,8 @@ class WatchHistoryService {
         result = created;
       }
 
-      // Track watch history update
+      // Track watch history update (disabled to conserve PostHog free tier event limits)
+      /*
       posthogService.track('watch_history_updated', {
         contentId: data.contentId,
         contentType: data.contentType,
@@ -152,6 +153,7 @@ class WatchHistoryService {
         completionPercentage: completionPercentage,
         isFavorite: result.favorite
       }, data.userId);
+      */
 
       logger.info('Watch history updated successfully', {
         entryId: result.id,

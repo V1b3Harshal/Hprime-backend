@@ -182,7 +182,8 @@ const userRoutes: FastifyPluginAsync = async (f) => {
         ...(totalDuration !== undefined ? { totalDuration } : {})
       });
 
-      // Track progress update event (only for significant progress updates)
+      // Track progress update event (disabled to conserve PostHog free tier event limits)
+      /*
       if (Math.abs(currentTime - session.lastProgress) > 30) { // Every 30 seconds
         posthogService.track('user_progress_updated', {
           contentId: session.contentId,
@@ -192,6 +193,7 @@ const userRoutes: FastifyPluginAsync = async (f) => {
           sessionId
         }, user.id);
       }
+      */
 
       // Update watch history
       await watchHistoryService.updateWatchHistory({
