@@ -8,6 +8,7 @@ import { userProfileService } from '../services/userProfileService';
 import { loginSessionService } from '../services/loginSessionService';
 import { securityService } from '../services/securityService';
 import { z } from 'zod';
+import { posthogService } from '../config/posthog';
 // Types
 interface BanUserBody {
     banned: boolean;
@@ -42,6 +43,14 @@ async function logAdminAction(options: LogAdminActionOptions) {
             details: options.details,
             ip_address: options.ipAddress
         });
+
+        // Push unified admin action event to PostHog
+        posthogService.track(`Admin Action: ${options.action}`, {
+            target_type: options.targetType || 'unknown',
+            target_id: options.targetId || 'unknown',
+            details: options.details || {},
+            ip_address: options.ipAddress || 'unknown'
+        }, options.adminId);
     } catch (error) {
         logger.error('Failed to log admin action:', error);
     }
@@ -1231,9 +1240,12 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
         const adminId = ((request as unknown) as { adminUser?: { id: string } }).adminUser?.id;
         const { tmdb_id, media_type, reason, title, release_date } = request.body;
         const { data, error } = await db.from('blacklisted_content').insert({
-            tmdb_id, media_type, reason, title, release_date, banned_by: adminId
+            tmdb_id, type: media_type, reason, title, release_date, banned_by: adminId
         }).select().single();
-        if (error) return reply.code(500).send({ error: 'Failed to add to blacklist' });
+        if (error) {
+            request.log.error(error, "Failed to insert into blacklisted_content");
+            return reply.code(500).send({ error: 'Failed to add to blacklist' });
+        }
         
         const supabaseAdmin = getSupabaseServiceClient();
         await supabaseAdmin.channel('global-updates').send({

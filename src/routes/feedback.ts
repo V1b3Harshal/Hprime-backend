@@ -98,7 +98,30 @@ const feedbackRoutes: FastifyPluginAsync = async (fastify) => {
                 .order('created_at', { ascending: false });
 
             if (error) throw error;
-            return ResponseHandler.success(reply, { feedback: data });
+
+            let enrichedData = data;
+            if (data && data.length > 0) {
+                const userIds = [...new Set(data.map((fb: any) => fb.user_id).filter(Boolean))];
+                if (userIds.length > 0) {
+                    const { data: usersData } = await supabaseAdmin
+                        .from('user_profiles')
+                        .select('user_id, display_name, avatar, username')
+                        .in('user_id', userIds);
+                    
+                    if (usersData) {
+                        const userMap = usersData.reduce((acc: any, u: any) => {
+                            acc[u.user_id] = u;
+                            return acc;
+                        }, {});
+                        enrichedData = data.map((fb: any) => ({
+                            ...fb,
+                            user_profile: userMap[fb.user_id] || null
+                        }));
+                    }
+                }
+            }
+
+            return ResponseHandler.success(reply, { feedback: enrichedData });
         } catch (error: unknown) {
             logger.error('Failed to fetch feedback:', error);
             return ResponseHandler.error(reply, 'Failed to fetch feedback', 500);
