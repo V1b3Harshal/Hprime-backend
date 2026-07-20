@@ -154,13 +154,15 @@ const userRoutes: FastifyPluginAsync = async (f) => {
   });
   type ProgressType = { Params: Static<typeof ProgressParamsSchema>, Body: Static<typeof ProgressBodySchema> };
 
-  // Update session progress
-  fastify.put<ProgressType>('/session/:sessionId/progress', {
+  // Update session progress (supports both PUT and POST for navigator.sendBeacon)
+  fastify.route<ProgressType>({
+    method: ['PUT', 'POST'],
+    url: '/session/:sessionId/progress',
     schema: {
       params: ProgressParamsSchema,
       body: ProgressBodySchema
-    }
-  }, async (request, reply) => {
+    },
+    handler: async (request, reply) => {
     try {
       const { user } = request as unknown as AuthProps;
       const { sessionId } = request.params;
@@ -211,7 +213,7 @@ const userRoutes: FastifyPluginAsync = async (f) => {
       const safeError = createSafeErrorResponse(error);
       return reply.code(safeError.statusCode).send(safeError);
     }
-  });
+  }});
 
   const EndParamsSchema = Type.Object({
     sessionId: Type.String({ maxLength: 50 })
