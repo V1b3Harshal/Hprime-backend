@@ -104,20 +104,16 @@ export class App {
             max: this.config.rateLimit.maxRequests,
             timeWindow: this.config.rateLimit.windowMs,
             skip: (request: FastifyRequest) => {
-                // Skip rate limiting for internal API calls
-                if (request.headers['x-internal-key'] === process.env.INTERNAL_API_KEY) {
+                // Skip rate limiting in development or for localhost / internal calls
+                if (process.env.NODE_ENV === 'development' || request.ip === '127.0.0.1' || request.ip === '::1' || request.headers['x-internal-key'] === process.env.INTERNAL_API_KEY) {
                     return true;
                 }
-                
-                // Admin rate limit bypass removed due to insecure fast-jwt parsing.
-                // Admins are now subject to global rate limits unless using an internal API key.
-                
                 return false;
             },
             // Add per-user rate limiting hook
             onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
-                // Skip for internal API calls
-                if (request.headers['x-internal-key'] === process.env.INTERNAL_API_KEY) {
+                // Skip for localhost / development / internal API calls
+                if (process.env.NODE_ENV === 'development' || request.ip === '127.0.0.1' || request.ip === '::1' || request.headers['x-internal-key'] === process.env.INTERNAL_API_KEY) {
                     return;
                 }
 
