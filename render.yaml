@@ -16,7 +16,7 @@ services:
       - key: FRONTEND_URL
         value: https://hprime.xyz
       - key: CORS_ORIGIN
-        value: https://hprime.xyz
+        value: https://hprime.xyz,http://localhost:5173
       - key: INTERNAL_API_KEY
         value: 5ef0ad5c74b1c1a361c289ae1f71aa5ce3bf90b06b3effd9fb9cd13d636c9163
 
@@ -34,13 +34,13 @@ services:
 
       # Redis Cache
       - key: UPSTASH_REDIS_REST_URL
-        value: https://crack-kiwi-21699.upstash.io
+        value: https://above-cod-99658.upstash.io
       - key: UPSTASH_REDIS_REST_TOKEN
-        value: AVTDAAIncDJmMDI0NWM4YjNkMmE0YmMxYWJiMDA1OGQ4YmFjNmMwY3AyMjE2OTk
+        value: gQAAAAAAAYVKAAIgcDEyNjJiNWM0NTU0ZGQ0NGRmYWNjMjU4N2EyY2M1MTMxOQ
 
       # Analytics & Security
       - key: POSTHOG_API_KEY
-        value: phc_Q9XoOlmaG2rFW8CrhVFcW6sfXeR9FMCBIjuHxkRusgD
+        value: phc_xp58RJGxXnqrC63MwaFsiXGWYfTHTriG4WEzmodqfC5r
       - key: CF_TURNSTILE_SECRET_KEY
         value: 0x4AAAAAADYZkg-Xm-9xKUoXnCTHq4zSlA4
       
@@ -52,7 +52,7 @@ services:
       - key: SENTRY_DSN
         value: https://c0e74013444211155986927a3c301ae9@o4508493405749248.ingest.us.sentry.io/4508493408043008
 
-      # ImageKit & Better Uptime (Missed previously in Render config)
+      # ImageKit & Better Uptime
       - key: IMAGEKIT_PUBLIC_KEY
         value: public_y72RHg0/kBS1b/k8+3bzYq9yla0=
       - key: IMAGEKIT_PRIVATE_KEY
