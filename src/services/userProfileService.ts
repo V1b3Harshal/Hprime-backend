@@ -95,13 +95,30 @@ class UserProfileService {
         return this.mapDbToProfile(existing);
       }
 
-      // Create new profile with defaults
+      // Create new profile with defaults & Google OAuth metadata
       const defaultProfile = this.getDefaultProfile();
+      
+      let googleName = defaultProfile.displayName;
+      let googleAvatar: string | null = null;
+      try {
+        const { data: authUser } = await this.getDb().auth.admin.getUserById(userId);
+        const meta = authUser?.user?.user_metadata || {};
+        if (meta.full_name || meta.name || meta.display_name) {
+          googleName = meta.full_name || meta.name || meta.display_name;
+        }
+        if (meta.avatar_url || meta.picture) {
+          googleAvatar = meta.avatar_url || meta.picture;
+        }
+      } catch (e) {
+        logger.warn('Failed to fetch auth metadata for new profile, using defaults', { userId, e });
+      }
+
       const { data: created, error: createError } = await this.getDb()
         .from('user_profiles')
         .insert({
           user_id: userId,
-          display_name: defaultProfile.displayName,
+          display_name: googleName,
+          avatar: googleAvatar,
           preferences: defaultProfile.preferences,
           watch_preferences: defaultProfile.watchPreferences
         })
