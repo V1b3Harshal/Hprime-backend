@@ -169,7 +169,22 @@ const notificationsRoutes: FastifyPluginAsync = async (fastify) => {
                 await messaging.send({
                     topic: 'all_users',
                     notification: { title: payload.title, body: payload.body },
-                    data: { contentType, contentId }
+                    data: { contentType, contentId },
+                    android: {
+                        priority: 'high',
+                        notification: {
+                            sound: 'default',
+                            channelId: 'new_releases'
+                        }
+                    },
+                    apns: {
+                        payload: {
+                            aps: {
+                                'content-available': 1,
+                                sound: 'default'
+                            }
+                        }
+                    }
                 });
             }
         } catch (e) {
