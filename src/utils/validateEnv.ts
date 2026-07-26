@@ -23,10 +23,11 @@ const envSchema = z.object({
     IMAGEKIT_PRIVATE_KEY: z.string().optional(),
     IMAGEKIT_URL_ENDPOINT: z.string().optional(),
 
-    // Security
-    CORS_ORIGIN: z.string().default('*'),
-    INTERNAL_API_KEY: z.string().min(1),
-    PROVIDERS_SERVICE_URL: z.string().url().default('http://localhost:3001'),
+    // Workers
+    CONTENT_WORKER_URL: z.string().url().optional(),
+    SEARCH_WORKER_URL: z.string().url().optional(),
+    BEHAVIORAL_ENGINE_URL: z.string().url().optional(),
+    CONTENT_BUILDER_URL: z.string().url().optional(),
 });
 
 export const validateEnv = () => {
