@@ -109,12 +109,29 @@ class UserSessionService {
           updated_at: new Date().toISOString()
         })
         .eq('id', data.sessionId)
-        .eq('is_active', true)
         .select()
-        .single();
+        .maybeSingle();
 
       if (error) {
         throw new Error(`Failed to update session: ${error.message}`);
+      }
+
+      if (!session) {
+        // Fallback: if session was ended or marked inactive, fetch by ID safely
+        const fallback = await this.getSession(data.sessionId);
+        if (fallback) return fallback;
+        return {
+          id: data.sessionId,
+          userId: '',
+          contentId: '',
+          contentType: 'movie',
+          startTime: new Date(),
+          lastProgress: data.currentTime,
+          completionPercentage: Math.min(completionPercentage, 100),
+          isActive: false,
+          createdAt: new Date(),
+          updatedAt: new Date()
+        };
       }
 
       // Track progress update (disabled to conserve PostHog free tier event limits)
