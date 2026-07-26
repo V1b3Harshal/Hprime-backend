@@ -51,6 +51,7 @@ export class App {
 
     constructor() {
         validateEnv();
+        initSupabase();
         this.fastify = Fastify({
             logger: true,
             trustProxy: true, // CRITICAL: Essential for Render/Cloudflare to pass real IPs, otherwise Rate Limits ban EVERYONE

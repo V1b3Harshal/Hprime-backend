@@ -1654,7 +1654,7 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
 
         try {
             const { data, error } = await db.from('automated_triggers')
-                .insert(triggerData)
+                .insert(triggerData as Record<string, unknown>)
                 .select()
                 .single();
 
@@ -1709,7 +1709,7 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
 
         try {
             const { data, error } = await db.from('surveys')
-                .insert(surveyData)
+                .insert(surveyData as Record<string, unknown>)
                 .select()
                 .single();
 

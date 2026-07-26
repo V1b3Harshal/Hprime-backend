@@ -57,11 +57,11 @@ export const getSupabase = () => {
   return supabaseClient;
 };
 
-export const getSupabaseServiceClient = () => {
+export const getSupabaseServiceClient = (): SupabaseClient => {
   if (!supabaseServiceClient) {
-    throw new Error('Supabase admin client not initialized. Set SUPABASE_SECRET_KEY environment variable.');
+    initSupabase();
   }
-  return supabaseServiceClient;
+  return (supabaseServiceClient || supabaseClient)!;
 };
 
 // Enhanced database operations using Supabase

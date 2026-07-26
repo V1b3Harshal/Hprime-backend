@@ -84,7 +84,7 @@ class UserProfileService {
       const { data: existing, error } = await this.getDb()
         .from('user_profiles')
         .select('*')
-        .eq('user_id', userId)
+        .eq('id', userId)
         .single();
 
       if (error && error.code !== 'PGRST116') {
@@ -116,7 +116,7 @@ class UserProfileService {
       const { data: created, error: createError } = await this.getDb()
         .from('user_profiles')
         .insert({
-          user_id: userId,
+          id: userId,
           display_name: googleName,
           avatar: googleAvatar,
           preferences: defaultProfile.preferences,
@@ -228,7 +228,7 @@ class UserProfileService {
       const { data: updated, error } = await this.getDb()
         .from('user_profiles')
         .update(updatePayload)
-        .eq('user_id', userId)
+        .eq('id', userId)
         .select()
         .single();
 
@@ -284,7 +284,7 @@ class UserProfileService {
       const { error } = await this.getDb()
         .from('user_profiles')
         .delete()
-        .eq('user_id', userId);
+        .eq('id', userId);
 
       if (error) {
         throw new Error(`Failed to delete user profile: ${error.message}`);
@@ -320,7 +320,7 @@ class UserProfileService {
           preferences: updatedPreferences,
           updated_at: new Date().toISOString()
         })
-        .eq('user_id', userId)
+        .eq('id', userId)
         .select()
         .single();
 
@@ -360,7 +360,7 @@ class UserProfileService {
           watch_preferences: updatedWatchPreferences,
           updated_at: new Date().toISOString()
         })
-        .eq('user_id', userId)
+        .eq('id', userId)
         .select()
         .single();
 
@@ -524,7 +524,7 @@ class UserProfileService {
           avatar: imageUrl,
           updated_at: new Date().toISOString()
         })
-        .eq('user_id', userId);
+        .eq('id', userId);
 
       if (error) throw error;
 
@@ -545,7 +545,6 @@ class UserProfileService {
 
   private mapDbToProfile(dbProfile: {
     id: string;
-    user_id: string;
     username?: string;
     display_name?: string;
     avatar?: string;
@@ -557,7 +556,7 @@ class UserProfileService {
   }): UserProfile {
     const profile: UserProfile = {
       id: dbProfile.id,
-      userId: dbProfile.user_id,
+      userId: dbProfile.id,
       preferences: dbProfile.preferences || this.getDefaultProfile().preferences!,
       watchPreferences: dbProfile.watch_preferences || this.getDefaultProfile().watchPreferences!,
       createdAt: new Date(dbProfile.created_at),
