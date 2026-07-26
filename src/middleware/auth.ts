@@ -48,9 +48,17 @@ export const authMiddleware = async (req: FastifyRequest, reply: FastifyReply) =
         const userAgent = req.headers['user-agent'] || 'Unknown Browser';
         const ip = req.ip || req.headers['x-forwarded-for'] || '127.0.0.1';
 
-        // Note: We used to check our custom 'login_sessions' table here to see if the session 
-        // was marked inactive and return 401. This caused sync issues. 
-        // We now rely natively on Supabase's token validation (above).
+        // Single Active Session Enforcement: Check if session has been superseded by a newer login on another device
+        const isSessionActive = await loginSessionService.isSessionValid(tokenHash);
+        if (!isSessionActive) {
+            logger.warn(`SESSION_SUPERSEDED: User ${user.id} (${user.email}) attempted request with superseded session.`);
+            return reply.code(401).send({
+                statusCode: 401,
+                error: 'Unauthorized',
+                code: 'SESSION_SUPERSEDED',
+                message: 'Your account was logged in from another device. Please sign in again.'
+            });
+        }
 
         const fingerprintHash = (req.headers['x-fingerprint'] as string) || undefined;
 

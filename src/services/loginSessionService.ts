@@ -43,10 +43,8 @@ class LoginSessionService {
                 return;
             }
 
-            // 2. DEDUPLICATION (By Token Hash primarily, but if we missed it above, check by device characteristics?)
-            // Actually, if we are strictly single-session by Token, looking up by device is less critical 
-            // BUT keeps history clean.
-            // ... (Logic removed to enforce Strict Token uniqueness) ...
+            // 2. Single Active Device Enforcement: Automatically revoke all older sessions for this user
+            await this.revokeAllOtherSessions(userId, supabaseSessionId);
 
             // 3. Create new tracking entry (using upsert to prevent race condition constraints)
             const { error } = await this.getDb()
