@@ -92,6 +92,17 @@ class LoginSessionService {
         return true;
     }
 
+    async revokeSessionByTokenHash(userId: string, tokenHash: string) {
+        const { error } = await this.getDb()
+            .from('login_sessions')
+            .update({ is_active: false })
+            .eq('supabase_session_id', tokenHash)
+            .eq('user_id', userId);
+
+        if (error) throw error;
+        return true;
+    }
+
     async revokeAllOtherSessions(userId: string, currentSupabaseSessionId: string) {
         const { error } = await this.getDb()
             .from('login_sessions')
