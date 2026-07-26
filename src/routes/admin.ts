@@ -1215,7 +1215,7 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
         
         try {
             // Call the Smart Search Worker
-            const workerUrl = 'https://smart-search.anne2356.workers.dev';
+            const workerUrl = process.env.SEARCH_WORKER_URL || 'https://search.hprime.xyz';
             const adminEmail = ((request as unknown) as { adminUser?: { email: string } }).adminUser?.email || 'admin@hprime.xyz';
             
             const res = await fetch(`${workerUrl}/search/agent`, {
@@ -1577,7 +1577,7 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
     fastify.post('/ai/analyze-user/:userId', async (request: FastifyRequest<{ Params: { userId: string } }>, reply: FastifyReply) => {
         const { userId } = request.params;
         try {
-            const workerUrl = process.env.BEHAVIORAL_ENGINE_URL || 'https://behavioral-engine.hprime.workers.dev';
+            const workerUrl = process.env.BEHAVIORAL_ENGINE_URL || 'https://ai.hprime.xyz';
             const adminEmail = ((request as unknown) as { adminUser?: { email: string } }).adminUser?.email || 'admin@hprime.xyz';
             
             const res = await fetch(`${workerUrl}/analyze/user/${userId}`, {

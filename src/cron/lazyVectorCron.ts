@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import axios from 'axios';
 import { logger } from '../utils/logger';
 
-const WORKER_URL = 'https://smart-search.anne2356.workers.dev';
+const WORKER_URL = process.env.SEARCH_WORKER_URL || 'https://search.hprime.xyz';
 const DAILY_BATCH = 1000; // Conservative limit to stay free (approx 33% of daily allowance)
 
 export const initLazyVectorCron = () => {
