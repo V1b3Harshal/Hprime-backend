@@ -81,7 +81,7 @@ class WatchHistoryService {
         .select('*')
         .eq('user_id', data.userId)
         .eq('content_id', data.contentId)
-        .single();
+        .maybeSingle();
 
       let result;
       if (existing) {
