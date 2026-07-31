@@ -42,6 +42,7 @@ import adminRoutes from './routes/admin';
 import analyticsRoutes from './routes/analytics';
 import playlistRoutes from './routes/playlists';
 import proxyRoutes from './routes/proxy';
+import appUpdateRoutes from './routes/appUpdate';
 import websocket from '@fastify/websocket'; // WebSocket Support
 // import contentRoutes from './routes/content'; // Legacy - Moved to Edge Worker
 // import { initLazyVectorCron } from './cron/lazyVectorCron';
@@ -568,6 +569,7 @@ export class App {
         this.fastify.register(adminRoutes, { prefix: '/v1/admin' });
         this.fastify.register(analyticsRoutes, { prefix: '/api/p' });
         this.fastify.register(playlistRoutes, { prefix: '/v1/playlists' });
+        this.fastify.register(appUpdateRoutes, { prefix: '/v1/app' });
         this.fastify.register(proxyRoutes);
 
         // Legacy route redirects (avoids duplicate handler registration)

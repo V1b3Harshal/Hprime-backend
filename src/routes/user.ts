@@ -197,15 +197,19 @@ const userRoutes: FastifyPluginAsync = async (f) => {
       }
       */
 
-      // Update watch history
-      await watchHistoryService.updateWatchHistory({
-        userId: user.id,
-        contentId: session.contentId,
-        contentType: session.contentType,
-        watchedDuration: currentTime,
-        totalDuration: totalDuration || session.totalDuration || 0,
-        watchSessionId: sessionId
-      });
+      // Update watch history safely
+      try {
+        await watchHistoryService.updateWatchHistory({
+          userId: user.id,
+          contentId: session.contentId,
+          contentType: session.contentType,
+          watchedDuration: currentTime,
+          totalDuration: totalDuration || session.totalDuration || 0,
+          watchSessionId: sessionId
+        });
+      } catch (historyErr) {
+        logger.warn('Failed to update watch history during progress sync:', historyErr);
+      }
 
       return { success: true, data: updatedSession };
     } catch (error) {
