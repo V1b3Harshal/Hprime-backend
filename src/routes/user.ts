@@ -18,6 +18,7 @@ import { UpdateProfileData } from '../services/userProfileService';
 import { authMiddleware } from '../middleware/auth';
 import { userActivityService } from '../services/userActivityService';
 import { playlistService } from '../services/playlistService';
+import { deviceSessionService } from '../services/deviceSessionService';
 
 type AuthProps = {
   user: { id: string; email?: string; [key: string]: unknown };
@@ -99,8 +100,19 @@ const userRoutes: FastifyPluginAsync = async (f) => {
           posterPath,
           backdropPath,
         });
-      } catch (historyErr) {
-        logger.warn('Failed to create watch history on session start:', historyErr);
+      // Immediately register active device takeover for 1-stream per account enforcement
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const deviceId = (request.headers['x-hp-device-id'] as string) || (request.body as any)?.deviceId;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const deviceName = (request.headers['x-hp-device-name'] as string) || (request.body as any)?.deviceName || 'Device';
+        const platform = (request.headers['x-hp-app-platform'] as string) || 'web';
+
+        if (deviceId) {
+          await deviceSessionService.registerOrTakeoverDevice(user.id, deviceId, deviceName, platform);
+        }
+      } catch (deviceErr) {
+        logger.warn('Failed to register device takeover on start-session:', deviceErr);
       }
 
       // Check if it's first media play
@@ -142,6 +154,36 @@ const userRoutes: FastifyPluginAsync = async (f) => {
     } catch (error) {
       logErrorWithDetails(error, { userId: (request as unknown as AuthProps).user?.id, action: 'start_session' });
       return ResponseHandler.error(reply, 'Failed to start session', 500, 'SESSION_START_ERROR');
+    }
+  });
+
+  // Live Playback Stream Concurrency Heartbeat
+  fastify.post('/playback-heartbeat', async (request, reply) => {
+    try {
+      const { user } = request as unknown as AuthProps;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const deviceId = (request.headers['x-hp-device-id'] as string) || (request.body as any)?.deviceId;
+
+      if (!deviceId) {
+        return ResponseHandler.success(reply, { isValid: true });
+      }
+
+      const { isValid, activeDeviceName } = await deviceSessionService.validateDeviceSession(user.id, deviceId);
+
+      if (!isValid) {
+        logger.warn(`STREAM_DISPLACED: User ${user.id} playback stopped because active device is ${activeDeviceName}`);
+        return reply.code(409).send({
+          statusCode: 409,
+          error: 'Conflict',
+          code: 'SESSION_DISPLACED',
+          activeDeviceName: activeDeviceName || 'Another Device',
+          message: `Your account is active on another device (${activeDeviceName || 'Another Device'}). Playback on this device has been stopped.`
+        });
+      }
+
+      return ResponseHandler.success(reply, { isValid: true });
+    } catch (error) {
+      return ResponseHandler.success(reply, { isValid: true });
     }
   });
 

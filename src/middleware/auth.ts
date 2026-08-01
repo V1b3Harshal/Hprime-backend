@@ -2,6 +2,7 @@ import { FastifyReply, FastifyRequest } from 'fastify';
 import { getSupabase, getSupabaseServiceClient } from '../config/supabase';
 import { logger } from '../utils/logger';
 import { loginSessionService } from '../services/loginSessionService';
+import { deviceSessionService } from '../services/deviceSessionService';
 import { ipIntelService } from '../services/ipIntelService';
 import { securityService } from '../services/securityService';
 
@@ -48,16 +49,21 @@ export const authMiddleware = async (req: FastifyRequest, reply: FastifyReply) =
         const userAgent = req.headers['user-agent'] || 'Unknown Browser';
         const ip = req.ip || req.headers['x-forwarded-for'] || '127.0.0.1';
 
-        // Single Active Session Enforcement: Check if session has been superseded by a newer login on another device
-        const isSessionActive = await loginSessionService.isSessionValid(tokenHash);
-        if (!isSessionActive) {
-            logger.warn(`SESSION_SUPERSEDED: User ${user.id} (${user.email}) attempted request with superseded session.`);
-            return reply.code(401).send({
-                statusCode: 401,
-                error: 'Unauthorized',
-                code: 'SESSION_SUPERSEDED',
-                message: 'Your account was logged in from another device. Please sign in again.'
-            });
+        const deviceId = (req.headers['x-hp-device-id'] as string) || undefined;
+
+        // Single Active Device Enforcement (1 Account = 1 Active Device at a time)
+        if (deviceId) {
+            const { isValid, activeDeviceName } = await deviceSessionService.validateDeviceSession(user.id, deviceId);
+            if (!isValid) {
+                logger.warn(`SESSION_DISPLACED: User ${user.id} (${user.email}) attempted request from displaced device ${deviceId}. Active: ${activeDeviceName}`);
+                return reply.code(401).send({
+                    statusCode: 401,
+                    error: 'Unauthorized',
+                    code: 'SESSION_DISPLACED',
+                    activeDeviceName: activeDeviceName || 'Another Device',
+                    message: `Your account was accessed on another device (${activeDeviceName || 'Another Device'}). Please sign in again to activate this device.`
+                });
+            }
         }
 
         const fingerprintHash = (req.headers['x-fingerprint'] as string) || undefined;

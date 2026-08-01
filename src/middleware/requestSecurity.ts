@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { logger } from '../utils/logger';
 import { getRedisClient } from '../config/redis';
 
-const HMAC_SECRET = process.env.HPRIME_HMAC_SECRET || process.env.NEXT_PUBLIC_HMAC_SECRET || "hp_v2_secure_token_salt_99";
+const HMAC_SECRET = process.env.HPRIME_HMAC_SECRET || "hp_v2_secure_token_salt_99";
 const EMPTY_BODY_HASH = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const TIME_WINDOW_MS = 60 * 1000; // 60-second allowed timestamp skew window
 const MAX_NONCE_CACHE_SIZE = 50000; // In-memory fallback LRU size cap

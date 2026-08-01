@@ -1,12 +1,57 @@
 import { FastifyPluginAsync } from 'fastify';
-import crypto from 'crypto';
 import { getSupabase } from '../config/supabase';
 import { ResponseHandler } from '../utils/responseHandler';
 import { logger } from '../utils/logger';
-import { loginSessionService } from '../services/loginSessionService';
+import { deviceSessionService } from '../services/deviceSessionService';
 
 const authRoutes: FastifyPluginAsync = async (fastify) => {
   const supabase = getSupabase();
+
+  // Single Active Device Registration & Takeover Endpoint
+  fastify.post('/register-device', async (request, reply) => {
+    try {
+      const authHeader = request.headers.authorization;
+      if (!authHeader) {
+        return ResponseHandler.error(reply, 'Missing authorization header', 401, 'UNAUTHORIZED');
+      }
+
+      const token = authHeader.replace('Bearer ', '');
+      if (!supabase) {
+        return ResponseHandler.error(reply, 'Auth service unavailable', 503, 'SERVICE_UNAVAILABLE');
+      }
+
+      const { data: { user }, error } = await supabase.auth.getUser(token);
+      if (error || !user) {
+        return ResponseHandler.error(reply, 'Invalid or expired session', 401, 'UNAUTHORIZED');
+      }
+
+      const body = (request.body as Record<string, string>) || {};
+      const deviceId = body.deviceId || (request.headers['x-hp-device-id'] as string);
+      const deviceName = body.deviceName || 'Unknown Device';
+      const platform = body.platform || 'web';
+      const ip = request.ip || (request.headers['x-forwarded-for'] as string) || '127.0.0.1';
+
+      if (!deviceId) {
+        return ResponseHandler.error(reply, 'Missing deviceId', 400, 'BAD_REQUEST');
+      }
+
+      const activeDevice = await deviceSessionService.registerOrTakeoverDevice(
+        user.id,
+        deviceId,
+        deviceName,
+        platform,
+        ip
+      );
+
+      return ResponseHandler.success(reply, {
+        message: 'Device session registered',
+        activeDevice
+      });
+    } catch (error) {
+      logger.error('Register-device error:', error);
+      return ResponseHandler.error(reply, 'Failed to register device', 500, 'INTERNAL_SERVER_ERROR');
+    }
+  });
 
   // Single-Device / Single-Session Revocation Endpoint
   fastify.post('/logout', async (request, reply) => {
@@ -28,11 +73,10 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         return ResponseHandler.success(reply, { message: 'Logged out' });
       }
 
-      // Hash the token to find the exact session in DB
-      const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-
-      // Revoke ONLY the current calling device session
-      await loginSessionService.revokeSessionByTokenHash(user.id, tokenHash);
+      const deviceId = (request.headers['x-hp-device-id'] as string) || (request.body as Record<string, string>)?.deviceId;
+      if (deviceId) {
+        await deviceSessionService.revokeDeviceSession(user.id, deviceId);
+      }
 
       logger.info(`User ${user.email} logged out current device session via API`);
 
@@ -64,8 +108,10 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         return ResponseHandler.error(reply, 'Invalid or expired session', 401, 'UNAUTHORIZED');
       }
 
-      // Revoke ALL active sessions in database for this user
-      await loginSessionService.revokeAllSessions(user.id);
+      const deviceId = (request.headers['x-hp-device-id'] as string) || (request.body as Record<string, string>)?.deviceId;
+      if (deviceId) {
+        await deviceSessionService.revokeDeviceSession(user.id, deviceId);
+      }
 
       logger.info(`User ${user.email} logged out from ALL devices via API`);
 

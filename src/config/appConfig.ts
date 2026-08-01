@@ -72,7 +72,7 @@ export const getAppConfig = (): AppConfig => {
       origin: corsOrigin,
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'x-internal-key', 'x-csrf-token', 'x-fingerprint', 'x-app-platform', 'x-hp-sig', 'x-hp-t', 'x-hp-nonce'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'x-internal-key', 'x-csrf-token', 'x-fingerprint', 'x-app-platform', 'x-hp-sig', 'x-hp-t', 'x-hp-nonce', 'x-hp-device-id'],
     },
     security: {
       helmet: {
