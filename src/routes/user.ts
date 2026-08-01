@@ -100,6 +100,10 @@ const userRoutes: FastifyPluginAsync = async (f) => {
           posterPath,
           backdropPath,
         });
+      } catch (watchErr) {
+        logger.warn('Failed to update watch history on start-session:', watchErr);
+      }
+
       // Immediately register active device takeover for 1-stream per account enforcement
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
