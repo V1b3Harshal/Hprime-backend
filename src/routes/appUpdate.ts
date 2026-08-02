@@ -24,7 +24,7 @@ export default async function appUpdateRoutes(fastify: FastifyInstance) {
       has_ota_update: !isLatest,
       has_native_update: false,
       sha256: 'bacad97dbc55e78fc335e395faac5a059cf2383e2b3faf6202b11d7c059056eb',
-      download_url: 'https://api.hprime.xyz/v1/app/download/bundle',
+      download_url: 'https://hprime.xyz/v1.0.1-bundle.zip',
       apk_url: 'https://hprime.xyz/HPRIME-Stream-v1.0.apk',
       changelog: [
         'Non-flickering smooth drawer panel system',
