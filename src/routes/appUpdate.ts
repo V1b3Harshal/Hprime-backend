@@ -34,6 +34,45 @@ export default async function appUpdateRoutes(fastify: FastifyInstance) {
     });
   });
 
+  // Public Endpoint: Fetch Dynamic App Configuration & Curation Settings
+  fastify.get('/app/config', async (_request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const { getSupabaseServiceClient } = await import('../config/supabase');
+      const supabaseAdmin = getSupabaseServiceClient();
+      const { data, error } = await supabaseAdmin
+        .from('system_settings')
+        .select('*')
+        .in('key', ['homepage_layout', 'hero_banners', 'maintenance_mode']);
+
+      if (error) throw error;
+
+      const configMap: Record<string, unknown> = {};
+      if (data) {
+        data.forEach(item => {
+          configMap[item.key] = item.value;
+        });
+      }
+
+      return reply.status(200).send({
+        success: true,
+        data: {
+          homepage_layout: configMap.homepage_layout || null,
+          hero_banners: configMap.hero_banners || null,
+          maintenance_mode: configMap.maintenance_mode || { enabled: false }
+        }
+      });
+    } catch {
+      return reply.status(200).send({
+        success: true,
+        data: {
+          homepage_layout: null,
+          hero_banners: null,
+          maintenance_mode: { enabled: false }
+        }
+      });
+    }
+  });
+
   // Public Endpoint: Download OTA Web Bundle Zip
   fastify.get('/download/bundle', async (_request: FastifyRequest, reply: FastifyReply) => {
     const possiblePaths = [
