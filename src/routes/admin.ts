@@ -550,7 +550,7 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
     // Update system settings (Maintenance Mode, etc.)
     fastify.put('/settings', async (request: FastifyRequest, reply: FastifyReply) => {
         const updateSchema = z.object({
-            key: z.enum(['maintenance_mode', 'global_marquee', 'ai_search_limits', 'mobile_providers', 'mobile_version', 'mobile_worker_url']),
+            key: z.enum(['maintenance_mode', 'global_marquee', 'ai_search_limits', 'mobile_providers', 'mobile_version', 'mobile_worker_url', 'homepage_layout', 'hero_banners']),
             value: z.unknown()
         });
 

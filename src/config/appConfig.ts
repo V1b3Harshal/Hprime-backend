@@ -48,7 +48,6 @@ export const getAppConfig = (): AppConfig => {
     'capacitor://localhost',
     'https://www.hprime.xyz',
     'https://hprime.xyz',
-    'https://dev.hprime.xyz',
     'https://admin.hprime.xyz',
     'https://eatt-peacch.sbs',
     'https://reedcatplay.net',

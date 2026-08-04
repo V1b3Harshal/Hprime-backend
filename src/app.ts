@@ -13,11 +13,6 @@ import { initSentry } from './config/sentry';
 import { initSupabase, getSupabase } from './config/supabase';
 import { initCloudflare } from './config/cloudflare';
 import { initEmailService } from './config/email';
-// import dns from 'dns';
-
-// Force Google DNS - REMOVED (ISP blocks it)
-// We now handle TMDB blocking via DoH agent in contentService.ts
-// System DNS is used for everything else (Upstash, etc.)
 
 import * as redisModule from './config/redis';
 import { performanceMonitor } from './utils/performanceMonitor';
@@ -31,7 +26,6 @@ import betterUptimeService from './config/betterUptime';
 import { imageKitService } from './config/imagekit';
 import securityService from './services/securityService';
 import { posthogService } from './config/posthog';
-// import contentAccessService from './services/contentAccessService';
 
 // Import routes
 import userRoutes from './routes/user';
@@ -43,9 +37,7 @@ import analyticsRoutes from './routes/analytics';
 import playlistRoutes from './routes/playlists';
 import proxyRoutes from './routes/proxy';
 import appUpdateRoutes from './routes/appUpdate';
-import websocket from '@fastify/websocket'; // WebSocket Support
-// import contentRoutes from './routes/content'; // Legacy - Moved to Edge Worker
-// import { initLazyVectorCron } from './cron/lazyVectorCron';
+import websocket from '@fastify/websocket';
 
 export class App {
     public fastify: FastifyInstance;
