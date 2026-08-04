@@ -45,6 +45,7 @@ export const getAppConfig = (): AppConfig => {
     'http://127.0.0.1:3002',
     'https://www.hprime.xyz',
     'https://hprime.xyz',
+    'https://dev.hprime.xyz',
     'https://admin.hprime.xyz',
     'https://eatt-peacch.sbs',
     'https://reedcatplay.net',
