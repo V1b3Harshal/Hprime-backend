@@ -33,7 +33,7 @@ export const getAppConfig = (): AppConfig => {
   const host = '0.0.0.0';
 
   // CORS configuration
-  // Explicitly allow frontend and backend origins for better browser compatibility (e.g. Brave)
+  // App, Localhost testing, & Future Proxy Domains
   const configuredCors = env.CORS_ORIGIN ? env.CORS_ORIGIN.split(',').map(o => o.trim()) : [];
   const corsOrigin = [
     'http://localhost:3000',
@@ -43,6 +43,9 @@ export const getAppConfig = (): AppConfig => {
     'http://127.0.0.1:3000',
     'http://127.0.0.1:3001',
     'http://127.0.0.1:3002',
+    'http://127.0.0.1:5173',
+    'http://localhost',
+    'capacitor://localhost',
     'https://www.hprime.xyz',
     'https://hprime.xyz',
     'https://dev.hprime.xyz',
@@ -58,10 +61,7 @@ export const getAppConfig = (): AppConfig => {
     'https://eattdog-strm.net',
     'https://rratcatplay.app',
     'https://watchfree.net',
-    'exp://',
     'hprime://',
-    'http://localhost:8081',
-    'http://127.0.0.1:8081',
     env.FRONTEND_URL,
     ...configuredCors
   ].filter(Boolean) as string[];
