@@ -603,6 +603,112 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
         }
     });
 
+    // Get all system settings
+    fastify.get('/settings', async (_request: FastifyRequest, reply: FastifyReply) => {
+        try {
+            const supabaseAdmin = getSupabaseServiceClient();
+            const { data, error } = await supabaseAdmin
+                .from('system_settings')
+                .select('*');
+
+            if (error) throw error;
+
+            const settingsMap: Record<string, unknown> = {};
+            if (data) {
+                data.forEach(item => {
+                    settingsMap[item.key] = item.value;
+                });
+            }
+
+            return { success: true, data: settingsMap };
+        } catch (error) {
+            logger.error('Admin get settings error:', error);
+            return reply.code(500).send({ error: 'Failed to fetch system settings' });
+        }
+    });
+
+    // Get real-time system stats & KPIs
+    fastify.get('/stats', async (_request: FastifyRequest, reply: FastifyReply) => {
+        try {
+            const db = getDb();
+            const supabaseAdmin = getSupabaseServiceClient();
+
+            // 1. Total users
+            const { count: totalUsers } = await db.from('user_profiles').select('*', { count: 'exact', head: true });
+
+            // 2. Banned users
+            const { count: bannedUsers } = await db.from('user_profiles').select('*', { count: 'exact', head: true }).eq('banned', true);
+
+            // 3. Online active streaming users (last 2 minutes)
+            const twoMinsAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+            const { data: activeSessions } = await db
+                .from('login_sessions')
+                .select('user_id')
+                .gte('last_seen', twoMinsAgo);
+            const onlineUsers = new Set(activeSessions?.map(s => s.user_id) || []).size;
+
+            // 4. Total Login Sessions
+            const { count: totalSessions } = await db.from('login_sessions').select('*', { count: 'exact', head: true });
+
+            // 5. Recent Admin Audit Activity Feed
+            const { data: auditFeed } = await supabaseAdmin
+                .from('admin_audit_log')
+                .select('*')
+                .order('created_at', { ascending: false })
+                .limit(10);
+
+            return {
+                success: true,
+                data: {
+                    totalUsers: totalUsers || 0,
+                    bannedUsers: bannedUsers || 0,
+                    onlineUsers: onlineUsers || 0,
+                    totalSessions: totalSessions || 0,
+                    recentActivity: auditFeed || []
+                }
+            };
+        } catch (error) {
+            logger.error('Admin get stats error:', error);
+            return reply.code(500).send({ error: 'Failed to fetch admin stats' });
+        }
+    });
+
+    // Get audit logs
+    fastify.get('/audit-logs', async (request: FastifyRequest<{
+        Querystring: { page?: string; limit?: string }
+    }>, reply: FastifyReply) => {
+        try {
+            const supabaseAdmin = getSupabaseServiceClient();
+            const page = parseInt(request.query.page || '1');
+            const limit = Math.min(parseInt(request.query.limit || '50'), 100);
+            const offset = (page - 1) * limit;
+
+            const { data, error, count } = await supabaseAdmin
+                .from('admin_audit_log')
+                .select('*', { count: 'exact' })
+                .order('created_at', { ascending: false })
+                .range(offset, offset + limit - 1);
+
+            if (error) throw error;
+
+            return {
+                success: true,
+                data: {
+                    logs: data || [],
+                    pagination: {
+                        page,
+                        limit,
+                        total: count || 0,
+                        totalPages: Math.ceil((count || 0) / limit)
+                    }
+                }
+            };
+        } catch (error) {
+            logger.error('Admin get audit logs error:', error);
+            return reply.code(500).send({ error: 'Failed to fetch audit logs' });
+        }
+    });
+
     fastify.post('/users/create', async (request: FastifyRequest, reply: FastifyReply) => {
         const createSchema = z.object({
             email: z.string().email(),
