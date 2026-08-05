@@ -547,6 +547,37 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
         }
     });
 
+    // Backend Content Proxy for Admin Curation & Media Inspection
+    fastify.get('/content-proxy', async (request: FastifyRequest<{ Querystring: { targetUrl?: string; query?: string } }>, reply: FastifyReply) => {
+        try {
+            const { targetUrl, query } = request.query;
+
+            let fetchUrl = targetUrl || 'https://content.hprime.xyz/trending/all/day';
+            if (query) {
+                fetchUrl = `https://search.hprime.xyz/suggest?q=${encodeURIComponent(query)}`;
+            }
+
+            const axios = (await import('axios')).default;
+            const res = await axios.get(fetchUrl, { timeout: 8000 });
+
+            let results: unknown[] = [];
+            if (Array.isArray(res.data)) {
+                results = res.data;
+            } else if (res.data?.results && Array.isArray(res.data.results)) {
+                results = res.data.results;
+            } else if (res.data?.data?.results && Array.isArray(res.data.data.results)) {
+                results = res.data.data.results;
+            } else if (res.data?.data && Array.isArray(res.data.data)) {
+                results = res.data.data;
+            }
+
+            return reply.send({ success: true, results });
+        } catch (error) {
+            logger.error('Admin content-proxy error:', error);
+            return reply.send({ success: false, results: [], error: 'Failed to proxy content request' });
+        }
+    });
+
     // Update system settings (Maintenance Mode, etc.)
     fastify.put('/settings', async (request: FastifyRequest, reply: FastifyReply) => {
         const updateSchema = z.object({
