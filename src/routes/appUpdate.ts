@@ -42,7 +42,7 @@ export default async function appUpdateRoutes(fastify: FastifyInstance) {
       const { data, error } = await supabaseAdmin
         .from('system_settings')
         .select('*')
-        .in('key', ['homepage_layout', 'hero_banners', 'maintenance_mode']);
+        .in('key', ['homepage_layout', 'homepage_layout_global', 'homepage_layout_indian', 'hero_banners', 'maintenance_mode']);
 
       if (error) throw error;
 
@@ -57,6 +57,8 @@ export default async function appUpdateRoutes(fastify: FastifyInstance) {
         success: true,
         data: {
           homepage_layout: configMap.homepage_layout || null,
+          homepage_layout_global: configMap.homepage_layout_global || null,
+          homepage_layout_indian: configMap.homepage_layout_indian || null,
           hero_banners: configMap.hero_banners || null,
           maintenance_mode: configMap.maintenance_mode || { enabled: false }
         }
