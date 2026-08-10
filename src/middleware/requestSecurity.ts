@@ -91,17 +91,32 @@ async function isNonceReplayed(nonce: string): Promise<boolean> {
 }
 
 export async function verifyRequestSecurity(request: FastifyRequest, reply: FastifyReply) {
-    // In production, enforce Cloudflare origin proxy headers to prevent direct Render origin bypass attacks
+    // In production, enforce Cloudflare origin verification to mitigate direct Render origin bypass attacks
     if (process.env.NODE_ENV === 'production' && request.headers['x-internal-key'] !== process.env.INTERNAL_API_KEY) {
         const cfRay = request.headers['cf-ray'];
         const cfConnectingIp = request.headers['cf-connecting-ip'];
+        const cfOriginToken = request.headers['x-cf-origin-token'];
+        const expectedOriginSecret = process.env.CF_ORIGIN_SECRET;
+
+        // 1. Defense-in-depth header presence check
         if (!cfRay || !cfConnectingIp) {
-            logger.warn(`[Security] Direct origin bypass blocked for request to ${request.url} from IP: ${request.ip}`);
+            logger.warn(`[Security] Direct origin bypass blocked (missing CF headers) for ${request.url} from IP: ${request.ip}`);
             return reply.code(403).send({
                 statusCode: 403,
                 error: 'Forbidden',
                 code: 'DIRECT_ORIGIN_BYPASS_BLOCKED',
                 message: 'Direct origin access is blocked. Requests must route through Cloudflare (https://api.hprime.xyz).'
+            });
+        }
+
+        // 2. Cryptographic origin secret verification (when CF_ORIGIN_SECRET is set in Cloudflare Transform Rules)
+        if (expectedOriginSecret && cfOriginToken !== expectedOriginSecret) {
+            logger.warn(`[Security] Direct origin bypass blocked (invalid origin secret) for ${request.url} from IP: ${request.ip}`);
+            return reply.code(403).send({
+                statusCode: 403,
+                error: 'Forbidden',
+                code: 'INVALID_ORIGIN_SECRET',
+                message: 'Origin secret verification failed. Direct origin access blocked.'
             });
         }
     }
