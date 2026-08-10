@@ -428,6 +428,11 @@ export class App {
                     return reply.code(response.status).send({ error: 'Failed to fetch image upstream', status: response.status });
                 }
 
+                const contentType = response.headers.get('content-type') || 'image/jpeg';
+                if (!contentType.toLowerCase().startsWith('image/')) {
+                    return reply.code(415).send({ error: 'Unsupported media type: Upstream response is not an image' });
+                }
+
                 // Check content length header if provided
                 const contentLength = response.headers.get('content-length');
                 if (contentLength && parseInt(contentLength) > 5 * 1024 * 1024) {
@@ -440,7 +445,6 @@ export class App {
                 }
 
                 const buffer = Buffer.from(arrayBuffer);
-                const contentType = response.headers.get('content-type') || 'image/jpeg';
                 reply.header('Content-Type', contentType);
                 reply.header('Cache-Control', 'public, max-age=31536000, immutable');
                 reply.header('Content-Length', buffer.length.toString());
