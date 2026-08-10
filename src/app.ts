@@ -396,20 +396,28 @@ export class App {
         // CSRF: Not needed — API uses Bearer token auth, not cookie-based sessions.
         // CSRF attacks only apply to cookie-auth. Removed to avoid false sense of security.
 
-        // Image Proxy Endpoint (Bypass ISP Blocking)
+        // Image Proxy Endpoint (Bypass ISP Blocking with Strict Security Validation)
         this.fastify.get('/proxy/image', async (request: FastifyRequest, reply: FastifyReply) => {
             const { path, size } = request.query as { path: string, size?: string };
             if (!path) {
                 return reply.code(400).send({ error: 'Path is required' });
             }
 
-            try {
-                const cleanPath = path.startsWith('/') ? path : `/${path}`;
-                const tmdbSize = size || 'original';
-                const targetUrl = `https://image.tmdb.org/t/p/${tmdbSize}${cleanPath}`;
+            // Path Sanitization & SSRF Prevention: Only allow standard image paths (e.g. /abc123XYZ.jpg)
+            const cleanPath = path.startsWith('/') ? path : `/${path}`;
+            if (!/^\/[a-zA-Z0-9_\-\.\/]+\.(jpg|jpeg|png|webp|svg)$/i.test(cleanPath) || cleanPath.includes('..')) {
+                return reply.code(400).send({ error: 'Invalid image path format' });
+            }
 
+            // Size Sanitization: Only allow standard TMDB image sizes
+            const allowedSizes = new Set(['w92', 'w154', 'w185', 'w342', 'w500', 'w780', 'original']);
+            const tmdbSize = size && allowedSizes.has(size) ? size : 'w500';
+            const targetUrl = `https://image.tmdb.org/t/p/${tmdbSize}${cleanPath}`;
+
+            try {
                 const response = await fetch(targetUrl, {
                     method: 'GET',
+                    signal: AbortSignal.timeout(5000), // 5s strict timeout
                     headers: {
                         'User-Agent': 'MovieStreamingBackend/1.0',
                         'Accept': 'image/webp,image/apng,image/*,*/*;q=0.8'
@@ -420,14 +428,20 @@ export class App {
                     return reply.code(response.status).send({ error: 'Failed to fetch image upstream', status: response.status });
                 }
 
-                const arrayBuffer = await response.arrayBuffer();
-                const buffer = Buffer.from(arrayBuffer);
-
-                const contentType = response.headers.get('content-type');
-                if (contentType) {
-                    reply.header('Content-Type', contentType);
+                // Check content length header if provided
+                const contentLength = response.headers.get('content-length');
+                if (contentLength && parseInt(contentLength) > 5 * 1024 * 1024) {
+                    return reply.code(413).send({ error: 'Image exceeds maximum allowed size (5MB)' });
                 }
 
+                const arrayBuffer = await response.arrayBuffer();
+                if (arrayBuffer.byteLength > 5 * 1024 * 1024) {
+                    return reply.code(413).send({ error: 'Image exceeds maximum allowed size (5MB)' });
+                }
+
+                const buffer = Buffer.from(arrayBuffer);
+                const contentType = response.headers.get('content-type') || 'image/jpeg';
+                reply.header('Content-Type', contentType);
                 reply.header('Cache-Control', 'public, max-age=31536000, immutable');
                 reply.header('Content-Length', buffer.length.toString());
 
