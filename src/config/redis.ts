@@ -9,14 +9,10 @@ export const getRedisClient = (): Redis => {
         const token = process.env.UPSTASH_REDIS_REST_TOKEN;
 
         if (!url || !token) {
-            logger.warn('Upstash Redis credentials missing - rate limiting and caching will be restricted');
+            throw new Error('[Redis] Missing UPSTASH_REDIS_REST_URL or UPSTASH_REDIS_REST_TOKEN in environment configuration');
         }
 
-        redisClient = new Redis({
-            url: url || 'https://above-cod-99658.upstash.io',
-            token: token || 'gQAAAAAAAYVKAAIgcDEyNjJiNWM0NTU0ZGQ0NGRmYWNjMjU4N2EyY2M1MTMxOQ',
-        });
-
+        redisClient = new Redis({ url, token });
         logger.info('Upstash Redis client initialized successfully');
     }
     return redisClient;

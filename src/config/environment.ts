@@ -33,7 +33,7 @@ export const validateEnvironment = () => {
   // Check core required variables
   const missingCore = coreRequired.filter(envVar => !env[envVar]);
   if (missingCore.length > 0) {
-    console.warn(`⚠️ Missing core environment variables: ${missingCore.join(', ')}`);
+    throw new Error(`Missing required environment variables: ${missingCore.join(', ')}`);
   }
 
   // Warn about missing optional services but don't fail
@@ -42,36 +42,22 @@ export const validateEnvironment = () => {
     console.warn(`⚠️ Optional services not configured: ${missingOptional.join(', ')}`);
   }
 
-  // Validate API keys are not empty (only for configured services)
-  if (env.TMDB_API_KEY && env.TMDB_API_KEY.trim() === '') {
-    console.warn('⚠️ TMDB_API_KEY is configured but empty');
-  }
-
-  if (env.TRAKT_CLIENT_ID && env.TRAKT_CLIENT_ID.trim() === '') {
-    console.warn('⚠️ TRAKT_CLIENT_ID is configured but empty');
-  }
-
   // Validate Supabase configuration
-  if (env.SUPABASE_URL && !env.SUPABASE_URL.includes('supabase.co')) {
-    console.warn('⚠️ SUPABASE_URL may not be a standard Supabase URL');
+  if (!env.SUPABASE_URL || !env.SUPABASE_URL.includes('supabase.co')) {
+    throw new Error('SUPABASE_URL must be a valid Supabase URL');
   }
 
   // Validate internal API key
-  if (env.INTERNAL_API_KEY && env.INTERNAL_API_KEY.length < 10) {
-    console.warn('⚠️ INTERNAL_API_KEY should be at least 10 characters long');
+  if (!env.INTERNAL_API_KEY || env.INTERNAL_API_KEY.length < 10) {
+    throw new Error('INTERNAL_API_KEY must be at least 10 characters long');
   }
 
   // Validate Redis configuration
-  if (env.UPSTASH_REDIS_REST_URL && !env.UPSTASH_REDIS_REST_TOKEN) {
-    console.warn('⚠️ UPSTASH_REDIS_REST_TOKEN is missing');
-  }
-
-  if (env.UPSTASH_REDIS_REST_TOKEN && !env.UPSTASH_REDIS_REST_URL) {
-    console.warn('⚠️ UPSTASH_REDIS_REST_URL is missing');
+  if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) {
+    throw new Error('UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are required for production caching and rate limiting');
   }
 };
 
-// Validate backend integration configuration
 // Validate backend integration configuration
 export const validateBackendIntegration = () => {
   const required = ['INTERNAL_API_KEY'];
@@ -81,7 +67,6 @@ export const validateBackendIntegration = () => {
     throw new Error(`Missing required backend integration variables: ${missing.join(', ')}`);
   }
 
-  // Validate internal API key
   if (!env.INTERNAL_API_KEY || env.INTERNAL_API_KEY.length < 10) {
     throw new Error('INTERNAL_API_KEY must be at least 10 characters long');
   }
@@ -97,17 +82,17 @@ export const RAILWAY_PUBLIC_DOMAIN = env.RAILWAY_PUBLIC_DOMAIN || 'localhost:300
 // =================================================================
 // CORE DATABASE & CACHING
 // =================================================================
-export const SUPABASE_URL = env.SUPABASE_URL || 'https://avjztlppbdvwtohcskmz.supabase.co';
-export const SUPABASE_PUBLISHABLE_KEY = env.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_6UpWL3BR85BL2hu32LYZmA_-BAKpbnS';
-export const SUPABASE_SECRET_KEY = env.SUPABASE_SECRET_KEY || 'sb_secret_VU8Nll7Lkk2EfOpDsEikfw_mm4ye3SO';
+export const SUPABASE_URL = env.SUPABASE_URL || '';
+export const SUPABASE_PUBLISHABLE_KEY = env.SUPABASE_PUBLISHABLE_KEY || '';
+export const SUPABASE_SECRET_KEY = env.SUPABASE_SECRET_KEY || '';
 
-export const UPSTASH_REDIS_REST_URL = env.UPSTASH_REDIS_REST_URL || 'https://above-cod-99658.upstash.io';
-export const UPSTASH_REDIS_REST_TOKEN = env.UPSTASH_REDIS_REST_TOKEN || 'gQAAAAAAAYVKAAIgcDEyNjJiNWM0NTU0ZGQ0NGRmYWNjMjU4N2EyY2M1MTMxOQ';
+export const UPSTASH_REDIS_REST_URL = env.UPSTASH_REDIS_REST_URL || '';
+export const UPSTASH_REDIS_REST_TOKEN = env.UPSTASH_REDIS_REST_TOKEN || '';
 
 // =================================================================
 // AUTHENTICATION & SECURITY
 // =================================================================
-export const INTERNAL_API_KEY = env.INTERNAL_API_KEY || '5ef0ad5c74b1c1a361c289ae1f71aa5ce3bf90b06b3effd9fb9cd13d636c9163';
+export const INTERNAL_API_KEY = env.INTERNAL_API_KEY || '';
 
 export const CORS_ORIGIN = env.CORS_ORIGIN || 'http://localhost:3000';
 export const CORS_CREDENTIALS = env.CORS_CREDENTIALS === 'true';
