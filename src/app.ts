@@ -15,7 +15,6 @@ import { initCloudflare } from './config/cloudflare';
 import { initEmailService } from './config/email';
 
 import * as redisModule from './config/redis';
-import { performanceMonitor } from './utils/performanceMonitor';
 import userRateLimitService from './services/userRateLimitService';
 import { jobQueueService } from './services/jobQueueService';
 import { cronService } from './services/cronService';
@@ -381,46 +380,17 @@ export class App {
     }
 
     private registerRoutes() {
-        // Health check endpoint
+        // Minimal public health check endpoint for Render/Cloudflare health checks
         this.fastify.get('/health', async (_request: FastifyRequest, reply: FastifyReply) => {
-            const performance = performanceMonitor.getPerformanceSummary();
-
-            // Import cache service dynamically to avoid circular dependencies
-            const { cacheService } = await import('./services/cacheService');
-            const { circuitBreaker } = await import('./services/circuitBreakerService');
-            const userRateLimitStats = await userRateLimitService.getGlobalStats();
-
             reply.send({
                 status: 'ok',
-                timestamp: new Date().toISOString(),
-                service: 'movie-streaming-backend',
-                message: 'Server is running',
-                performance,
-                cache: cacheService.getStats(),
-                circuitBreaker: circuitBreaker.getStats(),
-                rateLimiting: {
-                    global: {
-                        maxRequests: this.config.rateLimit.maxRequests,
-                        windowMs: this.config.rateLimit.windowMs
-                    },
-                    userLimits: userRateLimitStats
-                },
-                services: {
-                    firebase: firebaseService.getStatus(),
-                    betterUptime: betterUptimeService.getStatus(),
-                    security: securityService.getSecurityStatus()
-                }
+                timestamp: new Date().toISOString()
             });
         });
 
         // Test endpoint
         this.fastify.get('/test', (_request: FastifyRequest, reply: FastifyReply) => {
-            reply.send({ message: 'Test successful' });
-        });
-
-        // Debug Sentry endpoint
-        this.fastify.get('/debug-sentry', (_request: FastifyRequest, _reply: FastifyReply) => {
-            throw new Error('Sentry Backend Test Error');
+            reply.send({ status: 'ok' });
         });
 
         // Security status endpoint
