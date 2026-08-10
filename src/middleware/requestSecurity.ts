@@ -91,7 +91,22 @@ async function isNonceReplayed(nonce: string): Promise<boolean> {
 }
 
 export async function verifyRequestSecurity(request: FastifyRequest, reply: FastifyReply) {
-    // Skip verification for internal health checks, OPTIONS preflight, or development mode
+    // In production, enforce Cloudflare origin proxy headers to prevent direct Render origin bypass attacks
+    if (process.env.NODE_ENV === 'production' && request.headers['x-internal-key'] !== process.env.INTERNAL_API_KEY) {
+        const cfRay = request.headers['cf-ray'];
+        const cfConnectingIp = request.headers['cf-connecting-ip'];
+        if (!cfRay || !cfConnectingIp) {
+            logger.warn(`[Security] Direct origin bypass blocked for request to ${request.url} from IP: ${request.ip}`);
+            return reply.code(403).send({
+                statusCode: 403,
+                error: 'Forbidden',
+                code: 'DIRECT_ORIGIN_BYPASS_BLOCKED',
+                message: 'Direct origin access is blocked. Requests must route through Cloudflare (https://api.hprime.xyz).'
+            });
+        }
+    }
+
+    // Skip verification for internal health checks, OPTIONS preflight, or internal API key calls
     if (
         request.method === 'OPTIONS' ||
         request.url === '/health' ||
