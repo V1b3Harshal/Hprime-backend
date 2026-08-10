@@ -393,31 +393,6 @@ export class App {
             reply.send({ status: 'ok' });
         });
 
-        // Security status endpoint
-        this.fastify.get('/security/status', async () => {
-            const { getSecurityStatus } = await import('./config/environment');
-            const { getDatabaseStatus } = await import('./config/database');
-
-            return {
-                timestamp: new Date().toISOString(),
-                security: {
-                    ...getSecurityStatus(),
-                    csrfProtectionEnabled: process.env.CSRF_PROTECTION_ENABLED === 'true',
-                    sslEnforcementEnabled: process.env.SSL_ENFORCEMENT_ENABLED !== 'false',
-                    sessionManagement: {
-                        timeout: 3600000, // 1 hour default
-                        rotationInterval: 300000, // 5 minutes default
-                        maxRotations: process.env.MAX_TOKEN_ROTATIONS || '5'
-                    }
-                },
-                database: getDatabaseStatus(),
-                environment: {
-                    nodeEnv: process.env.NODE_ENV || 'development',
-                    isProduction: process.env.NODE_ENV === 'production'
-                }
-            };
-        });
-
         // CSRF: Not needed — API uses Bearer token auth, not cookie-based sessions.
         // CSRF attacks only apply to cookie-auth. Removed to avoid false sense of security.
 
