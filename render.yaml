@@ -18,7 +18,7 @@ services:
       - key: CORS_ORIGIN
         value: https://hprime.xyz,https://www.hprime.xyz,http://localhost:5173
       - key: INTERNAL_API_KEY
-        value: 5ef0ad5c74b1c1a361c289ae1f71aa5ce3bf90b06b3effd9fb9cd13d636c9163
+        sync: false
 
       # Supabase
       - key: SUPABASE_URL
