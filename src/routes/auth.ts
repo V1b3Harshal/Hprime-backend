@@ -43,6 +43,13 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
         ip
       );
 
+      if (activeDevice) {
+        // Broadcast displacement event to all existing user devices in background
+        deviceSessionService.broadcastDisplacement(user.id).catch((err) => {
+          logger.warn('Failed to broadcast displacement:', err);
+        });
+      }
+
       return ResponseHandler.success(reply, {
         message: 'Device session registered',
         activeDevice
@@ -50,6 +57,40 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
     } catch (error) {
       logger.error('Register-device error:', error);
       return ResponseHandler.error(reply, 'Failed to register device', 500, 'INTERNAL_SERVER_ERROR');
+    }
+  });
+
+  // Device Validation Endpoint (for WebSocket Reconnect Verification)
+  fastify.get('/validate-device', async (request, reply) => {
+    try {
+      const authHeader = request.headers.authorization;
+      if (!authHeader) {
+        return ResponseHandler.error(reply, 'Missing authorization header', 401, 'UNAUTHORIZED');
+      }
+
+      const token = authHeader.replace('Bearer ', '');
+      if (!supabase) {
+        return ResponseHandler.error(reply, 'Auth service unavailable', 503, 'SERVICE_UNAVAILABLE');
+      }
+
+      const { data: { user }, error } = await supabase.auth.getUser(token);
+      if (error || !user) {
+        return ResponseHandler.error(reply, 'Invalid or expired session', 401, 'UNAUTHORIZED');
+      }
+
+      const deviceId = (request.headers['x-hp-device-id'] as string) || (request.query as Record<string, string>)?.deviceId;
+      if (!deviceId) {
+        return ResponseHandler.error(reply, 'Missing deviceId', 400, 'BAD_REQUEST');
+      }
+
+      const validation = await deviceSessionService.validateDeviceSession(user.id, deviceId);
+      return ResponseHandler.success(reply, {
+        isValid: validation.isValid,
+        activeDeviceName: validation.activeDeviceName || 'Another Device'
+      });
+    } catch (error) {
+      logger.error('Validate-device error:', error);
+      return ResponseHandler.error(reply, 'Failed to validate device session', 500, 'INTERNAL_SERVER_ERROR');
     }
   });
 

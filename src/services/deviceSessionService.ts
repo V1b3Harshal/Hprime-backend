@@ -1,4 +1,5 @@
 import { getDb } from '../config/database';
+import { getSupabaseServiceClient } from '../config/supabase';
 import { logger } from '../utils/logger';
 
 export interface ActiveDevice {
@@ -102,6 +103,26 @@ class DeviceSessionService {
         } catch (err) {
             logger.error('Failed to revoke device session:', err);
             return false;
+        }
+    }
+
+    /**
+     * Broadcasts displacement event to private channel private:user:<userId>
+     */
+    async broadcastDisplacement(userId: string): Promise<void> {
+        try {
+            const client = getSupabaseServiceClient();
+            if (!client) return;
+
+            const channel = client.channel(`private:user:${userId}`);
+            await channel.send({
+                type: 'broadcast',
+                event: 'SESSION_DISPLACED',
+                payload: { type: 'SESSION_DISPLACED' }
+            });
+            logger.info(`[DeviceSession] Broadcasted SESSION_DISPLACED to private:user:${userId}`);
+        } catch (err) {
+            logger.error('Error broadcasting displacement event:', err);
         }
     }
 }

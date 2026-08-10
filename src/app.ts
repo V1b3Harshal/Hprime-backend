@@ -523,7 +523,7 @@ export class App {
                     marquee: configMap.global_marquee ?? { enabled: false },
                     providers: configMap.mobile_providers ?? {},
                     version: configMap.mobile_version ?? { min: '1.0.0', latest: '1.0.0' },
-                    workerUrl: configMap.mobile_worker_url ?? 'https://stream.hprime.xyz',
+                    workerUrl: configMap.mobile_worker_url ?? 'https://engine.hprime.xyz',
                     apiBaseUrl: process.env.RENDER_EXTERNAL_URL 
                         || process.env.RAILWAY_PUBLIC_DOMAIN 
                         || (process.env.NODE_ENV === 'production' 
@@ -540,7 +540,7 @@ export class App {
                     maintenance: { enabled: false },
                     providers: {},
                     version: { min: '1.0.0' },
-                    workerUrl: 'https://stream.hprime.xyz',
+                    workerUrl: 'https://engine.hprime.xyz',
                     apiBaseUrl: process.env.NODE_ENV === 'production' 
                         ? 'https://hprime-backend.onrender.com'
                         : 'http://10.0.2.2:3000',
