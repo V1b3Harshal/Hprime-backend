@@ -90,12 +90,27 @@ async function isNonceReplayed(nonce: string): Promise<boolean> {
     return false;
 }
 
+/**
+ * Constant-time string comparison to prevent timing side-channel attacks on secret tokens
+ */
+function safeCompareStrings(a?: string, b?: string): boolean {
+    if (!a || !b) return false;
+    const bufA = Buffer.from(a, 'utf8');
+    const bufB = Buffer.from(b, 'utf8');
+    if (bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+}
+
 export async function verifyRequestSecurity(request: FastifyRequest, reply: FastifyReply) {
+    const internalKey = request.headers['x-internal-key'] as string;
+    const expectedInternalKey = process.env.INTERNAL_API_KEY;
+    const isInternalCall = safeCompareStrings(internalKey, expectedInternalKey);
+
     // In production, enforce Cloudflare origin verification to mitigate direct Render origin bypass attacks
-    if (process.env.NODE_ENV === 'production' && request.headers['x-internal-key'] !== process.env.INTERNAL_API_KEY) {
+    if (process.env.NODE_ENV === 'production' && !isInternalCall) {
         const cfRay = request.headers['cf-ray'];
         const cfConnectingIp = request.headers['cf-connecting-ip'];
-        const cfOriginToken = request.headers['x-cf-origin-token'];
+        const cfOriginToken = request.headers['x-cf-origin-token'] as string;
         const expectedOriginSecret = process.env.CF_ORIGIN_SECRET;
 
         // 1. Defense-in-depth header presence check
@@ -109,8 +124,8 @@ export async function verifyRequestSecurity(request: FastifyRequest, reply: Fast
             });
         }
 
-        // 2. Cryptographic origin secret verification (when CF_ORIGIN_SECRET is set in Cloudflare Transform Rules)
-        if (expectedOriginSecret && cfOriginToken !== expectedOriginSecret) {
+        // 2. Constant-time cryptographic origin secret verification (when CF_ORIGIN_SECRET is configured)
+        if (expectedOriginSecret && !safeCompareStrings(cfOriginToken, expectedOriginSecret)) {
             logger.warn(`[Security] Direct origin bypass blocked (invalid origin secret) for ${request.url} from IP: ${request.ip}`);
             return reply.code(403).send({
                 statusCode: 403,
