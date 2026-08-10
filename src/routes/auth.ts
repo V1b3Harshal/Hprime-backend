@@ -45,7 +45,7 @@ const authRoutes: FastifyPluginAsync = async (fastify) => {
 
       if (activeDevice) {
         // Broadcast displacement event to all existing user devices in background
-        deviceSessionService.broadcastDisplacement(user.id).catch((err) => {
+        deviceSessionService.broadcastDisplacement(user.id, deviceId).catch((err) => {
           logger.warn('Failed to broadcast displacement:', err);
         });
       }

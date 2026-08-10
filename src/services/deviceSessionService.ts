@@ -109,7 +109,7 @@ class DeviceSessionService {
     /**
      * Broadcasts displacement event to private channel private:user:<userId>
      */
-    async broadcastDisplacement(userId: string): Promise<void> {
+    async broadcastDisplacement(userId: string, activeDeviceId?: string): Promise<void> {
         try {
             const client = getSupabaseServiceClient();
             if (!client) return;
@@ -118,7 +118,7 @@ class DeviceSessionService {
             await channel.send({
                 type: 'broadcast',
                 event: 'SESSION_DISPLACED',
-                payload: { type: 'SESSION_DISPLACED' }
+                payload: { type: 'SESSION_DISPLACED', activeDeviceId }
             });
             logger.info(`[DeviceSession] Broadcasted SESSION_DISPLACED to private:user:${userId}`);
         } catch (err) {
