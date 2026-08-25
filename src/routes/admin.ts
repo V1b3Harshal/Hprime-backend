@@ -527,6 +527,15 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
                 .eq('user_id', id);
 
             if (error) throw error;
+            if (banned) {
+                // Instantly broadcast real-time user-banned event to all connected apps
+                const supabaseAdmin = getSupabaseServiceClient();
+                await supabaseAdmin.channel('global-updates').send({
+                    type: 'broadcast',
+                    event: 'user-banned',
+                    payload: { user_id: id, reason: reason || 'Your account has been suspended by administration.' }
+                }).catch(err => logger.error('Failed to broadcast user-banned event:', err));
+            }
 
             logger.info(`Admin ${request.adminUser?.email} ${banned ? 'banned' : 'unbanned'} user ${id}`);
             if (adminId) {
@@ -539,7 +548,6 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
                     ipAddress: request.ip
                 });
             }
-
             return { success: true, message: `User ${banned ? 'banned' : 'unbanned'} successfully` };
         } catch (error) {
             logger.error('Admin ban user error:', error);
@@ -610,6 +618,25 @@ const adminRoutes: FastifyPluginAsync = async (fastify) => {
                 loginSessionService.revokeAllNonAdminSessions().catch(err => {
                     logger.error('Failed to auto-revoke sessions during maintenance trigger:', err);
                 });
+                // Broadcast maintenance state to all apps
+                await supabaseAdmin.channel('global-updates').send({
+                    type: 'broadcast',
+                    event: 'maintenance-updated',
+                    payload: { enabled: true, message: (value as any)?.message || 'Scheduled system maintenance.' }
+                }).catch(err => logger.error('Failed to broadcast maintenance-updated:', err));
+            } else if (key === 'maintenance_mode') {
+                await supabaseAdmin.channel('global-updates').send({
+                    type: 'broadcast',
+                    event: 'maintenance-updated',
+                    payload: { enabled: false }
+                }).catch(err => logger.error('Failed to broadcast maintenance-updated:', err));
+            } else if (key.includes('homepage') || key.includes('hero_banners') || key.includes('trending')) {
+                // Broadcast remote layout update to all connected apps for instant hot-swap
+                await supabaseAdmin.channel('global-updates').send({
+                    type: 'broadcast',
+                    event: 'remote_config_updated',
+                    payload: { key, updated_at: new Date().toISOString() }
+                }).catch(err => logger.error('Failed to broadcast remote_config_updated:', err));
             }
 
             logger.info(`Admin ${request.adminUser?.email} updated setting ${key}`);
