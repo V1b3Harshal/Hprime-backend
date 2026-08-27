@@ -1,0 +1,24 @@
+### HPRIME Backend API Requests (VS Code REST Client)
+@baseUrl = http://localhost:5000
+
+### 1. Health Check
+GET {{baseUrl}}/health
+Accept: application/json
+
+### 2. Get App Version / Update Status
+GET {{baseUrl}}/api/app-update/check?platform=android&version=1.0.1
+Accept: application/json
+
+### 3. User Feedback
+POST {{baseUrl}}/api/feedback
+Content-Type: application/json
+
+{
+  "rating": 5,
+  "comment": "Streaming playback is super smooth!",
+  "deviceInfo": "Android 14"
+}
+
+### 4. Admin Health / Stats (Requires Admin Token)
+GET {{baseUrl}}/api/admin/stats
+Authorization: Bearer YOUR_ADMIN_TOKEN_HERE
